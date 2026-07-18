@@ -1,0 +1,54 @@
+import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {execa} from 'execa';
+import {describe, expect, it} from 'vitest';
+import {initializeProject} from '../src/core/config.js';
+import {createIsolatedWorktree, inspectGit} from '../src/core/git.js';
+
+describe('Git isolation', () => {
+  it('creates a dedicated branch and copies DuetForge state', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-git-'));
+    const isolationHome = path.join(root, 'isolation');
+    const repository = path.join(root, 'repository');
+    await execa('git', ['init', repository]);
+    await execa('git', ['-C', repository, 'config', 'user.email', 'test@example.com']);
+    await execa('git', ['-C', repository, 'config', 'user.name', 'DuetForge Test']);
+    await writeFile(path.join(repository, 'README.md'), '# Fixture\n', 'utf8');
+    await execa('git', ['-C', repository, 'add', 'README.md']);
+    await execa('git', ['-C', repository, 'commit', '-m', 'Initial fixture']);
+    await initializeProject(repository);
+
+    let worktreePath: string | undefined;
+    try {
+      const info = await inspectGit(repository);
+      expect(info.isRepository).toBe(true);
+      expect(info.hasCommit).toBe(true);
+
+      const worktree = await createIsolatedWorktree(
+        repository,
+        '2026-07-18-test-run',
+        'bug-fix',
+        {baseDirectory: isolationHome},
+      );
+      worktreePath = worktree.path;
+
+      expect(worktree.branch).toContain('duetforge/bug-fix');
+      expect(
+        await readFile(
+          path.join(worktree.projectPath, '.duetforge', 'config.json'),
+          'utf8',
+        ),
+      ).toContain('"leader": "claude"');
+    } finally {
+      if (worktreePath) {
+        await execa(
+          'git',
+          ['-C', repository, 'worktree', 'remove', '--force', worktreePath],
+          {reject: false},
+        );
+      }
+      await rm(root, {recursive: true, force: true});
+    }
+  });
+});

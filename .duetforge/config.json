@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "projectName": "duetforge",
+  "leader": "claude",
+  "implementer": "codex",
+  "defaults": {
+    "sandbox": "workspace-write",
+    "approvalPolicy": "never"
+  },
+  "createdAt": "2026-07-18T10:14:59.091Z"
+}

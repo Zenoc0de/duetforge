@@ -1,0 +1,572 @@
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {Box, Text, useApp, useInput} from 'ink';
+import {
+  initializeProject,
+  isProjectInitialized,
+} from '../core/config.js';
+import {runDoctor} from '../core/doctor.js';
+import {inspectGit, type GitInfo} from '../core/git.js';
+import {runWorkflow} from '../core/orchestrator.js';
+import {recentRuns} from '../core/state.js';
+import {configureBridge} from '../core/setup.js';
+import {WORKFLOWS} from '../workflows/catalog.js';
+import {VERSION} from '../version.js';
+import type {
+  DoctorReport,
+  RunEvent,
+  RunRecord,
+  WorkflowDefinition,
+} from '../core/types.js';
+
+type Screen = 'home' | 'goal' | 'running' | 'doctor' | 'runs' | 'done';
+
+export type MenuAction =
+  | {type: 'workflow'; workflow: WorkflowDefinition}
+  | {type: 'init'; label: string}
+  | {type: 'connect'; label: string}
+  | {type: 'resume'; label: string; run: RunRecord}
+  | {type: 'doctor'; label: string}
+  | {type: 'runs'; label: string}
+  | {type: 'exit'; label: string};
+
+interface AppProps {
+  projectRoot: string;
+}
+
+const SPINNER_FRAMES = ['-', '\\', '|', '/'] as const;
+
+export function Header({projectRoot}: AppProps): React.JSX.Element {
+  return (
+    <Box flexDirection="column" marginBottom={1}>
+      <Text bold color="cyan">
+        DUETFORGE <Text dimColor>v{VERSION}</Text>
+      </Text>
+      <Text>Two agents. One build.</Text>
+      <Text dimColor>Project: {projectRoot}</Text>
+    </Box>
+  );
+}
+
+function Help({children}: {children: React.ReactNode}): React.JSX.Element {
+  return (
+    <Box marginTop={1}>
+      <Text dimColor>{children}</Text>
+    </Box>
+  );
+}
+
+function StatusMarker({status}: {status: 'pass' | 'warn' | 'fail'}): React.JSX.Element {
+  const text = status === 'pass' ? '[ok]' : status === 'warn' ? '[!]' : '[x]';
+  const color = status === 'pass' ? 'green' : status === 'warn' ? 'yellow' : 'red';
+  return <Text color={color}>{text}</Text>;
+}
+
+export function HomeScreen({
+  actions,
+  selected,
+  initialized,
+  doctor,
+  notice,
+}: {
+  actions: MenuAction[];
+  selected: number;
+  initialized: boolean;
+  doctor?: DoctorReport;
+  notice?: string;
+}): React.JSX.Element {
+  return (
+    <Box flexDirection="column">
+      <Box marginBottom={1}>
+        <Text>
+          Project state:{' '}
+          <Text color={initialized ? 'green' : 'yellow'}>
+            {initialized ? 'ready' : 'not initialized'}
+          </Text>
+          {'  '}Connection:{' '}
+          <Text
+            color={
+              doctor?.status === 'pass'
+                ? 'green'
+                : doctor?.status === 'fail'
+                  ? 'red'
+                  : 'yellow'
+            }
+          >
+            {doctor ? doctor.status : 'checking'}
+          </Text>
+        </Text>
+      </Box>
+      <Text bold>Choose an action</Text>
+      <Box flexDirection="column" marginTop={1}>
+        {actions.map((action, index) => {
+          const label =
+            action.type === 'workflow' ? action.workflow.label : action.label;
+          const description =
+            action.type === 'workflow' ? action.workflow.summary : undefined;
+          return (
+            <Box key={`${action.type}-${label}`} flexDirection="column">
+              <Text
+                bold={selected === index}
+                {...(selected === index ? {color: 'cyan' as const} : {})}
+              >
+                {selected === index ? '> ' : '  '}
+                {label}
+              </Text>
+              {description && selected === index ? (
+                <Text dimColor>    {description}</Text>
+              ) : null}
+            </Box>
+          );
+        })}
+      </Box>
+      {notice ? (
+        <Box marginTop={1}>
+          <Text color="yellow">{notice}</Text>
+        </Box>
+      ) : null}
+      <Help>Up/Down move  Enter select  q quit</Help>
+    </Box>
+  );
+}
+
+export function GoalScreen({
+  workflow,
+  goal,
+  useWorktree = false,
+  gitInfo,
+}: {
+  workflow: WorkflowDefinition;
+  goal: string;
+  useWorktree?: boolean;
+  gitInfo?: GitInfo;
+}): React.JSX.Element {
+  return (
+    <Box flexDirection="column">
+      <Text bold color="cyan">
+        {workflow.label}
+      </Text>
+      <Text dimColor>{workflow.outcome}</Text>
+      <Box marginTop={1}>
+        <Text bold>Goal: </Text>
+        <Text>{goal}</Text>
+        <Text color="cyan">_</Text>
+      </Box>
+      <Box marginTop={1} flexDirection="column">
+        <Text>
+          Isolation:{' '}
+          <Text color={useWorktree ? 'green' : 'yellow'}>
+            {useWorktree ? 'dedicated Git worktree' : 'current checkout'}
+          </Text>
+        </Text>
+        {gitInfo?.dirty ? (
+          <Text dimColor>
+            {useWorktree
+              ? 'Uncommitted local changes are excluded; the worktree starts at HEAD.'
+              : 'Existing uncommitted changes are visible and must be preserved.'}
+          </Text>
+        ) : null}
+        {!gitInfo?.hasCommit ? (
+          <Text dimColor>
+            Worktree isolation becomes available after the first Git commit.
+          </Text>
+        ) : null}
+      </Box>
+      <Help>Enter run  Tab toggle isolation  Esc back  Ctrl+C quit</Help>
+    </Box>
+  );
+}
+
+function RunningScreen({
+  workflow,
+  events,
+  spinner,
+}: {
+  workflow: WorkflowDefinition;
+  events: RunEvent[];
+  spinner: string;
+}): React.JSX.Element {
+  return (
+    <Box flexDirection="column">
+      <Text bold color="cyan">
+        {spinner} Running {workflow.label}
+      </Text>
+      <Text dimColor>Claude leads; Codex inspects, implements, and tests.</Text>
+      <Box flexDirection="column" marginTop={1}>
+        {events.slice(-10).map((runEvent, index) => (
+          <Box key={`${runEvent.timestamp}-${index}`} flexDirection="column">
+            <Text
+              {...(runEvent.kind === 'error'
+                ? {color: 'red' as const}
+                : runEvent.kind === 'warning'
+                  ? {color: 'yellow' as const}
+                  : runEvent.kind === 'tool'
+                    ? {color: 'magenta' as const}
+                    : {})}
+            >
+              {runEvent.kind.padEnd(7)} {runEvent.message}
+            </Text>
+            {runEvent.detail ? (
+              <Text dimColor>        {runEvent.detail}</Text>
+            ) : null}
+          </Box>
+        ))}
+      </Box>
+      <Help>Ctrl+C cancel safely</Help>
+    </Box>
+  );
+}
+
+function DoctorScreen({
+  report,
+}: {
+  report: DoctorReport | undefined;
+}): React.JSX.Element {
+  if (!report) {
+    return <Text>Checking local tools...</Text>;
+  }
+
+  return (
+    <Box flexDirection="column">
+      <Text bold>System doctor</Text>
+      <Box flexDirection="column" marginTop={1}>
+        {report.checks.map((check) => (
+          <Box key={check.id} flexDirection="column">
+            <Text>
+              <StatusMarker status={check.status} /> {check.label}: {check.detail}
+            </Text>
+            {check.remedy ? (
+              <Text color="yellow">     {check.remedy}</Text>
+            ) : null}
+          </Box>
+        ))}
+      </Box>
+      <Help>Esc return</Help>
+    </Box>
+  );
+}
+
+function RunsScreen({runs}: {runs: RunRecord[]}): React.JSX.Element {
+  return (
+    <Box flexDirection="column">
+      <Text bold>Recent runs</Text>
+      <Box flexDirection="column" marginTop={1}>
+        {runs.length === 0 ? <Text dimColor>No runs yet.</Text> : null}
+        {runs.map((run) => (
+          <Text key={run.id}>
+            <Text
+              color={
+                run.status === 'completed'
+                  ? 'green'
+                  : run.status === 'failed'
+                    ? 'red'
+                    : 'yellow'
+              }
+            >
+              {run.status.padEnd(9)}
+            </Text>{' '}
+            {run.workflowId.padEnd(15)} {run.goal}
+          </Text>
+        ))}
+      </Box>
+      <Help>Esc return</Help>
+    </Box>
+  );
+}
+
+function DoneScreen({
+  run,
+}: {
+  run: RunRecord | undefined;
+}): React.JSX.Element {
+  if (!run) {
+    return <Text color="red">The run ended without a result.</Text>;
+  }
+
+  return (
+    <Box flexDirection="column">
+      <Text
+        bold
+        color={
+          run.status === 'completed'
+            ? 'green'
+            : run.status === 'cancelled'
+              ? 'yellow'
+              : 'red'
+        }
+      >
+        Run {run.status}
+      </Text>
+      <Text>Workflow: {run.workflowId}</Text>
+      <Text>Run ID: {run.id}</Text>
+      {run.summary ? (
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold>Outcome</Text>
+          <Text>
+            {run.summary.length > 1_200
+              ? `${run.summary.slice(0, 1_197)}...`
+              : run.summary}
+          </Text>
+        </Box>
+      ) : null}
+      {run.error ? <Text color="red">Error: {run.error}</Text> : null}
+      <Help>Enter home  q quit</Help>
+    </Box>
+  );
+}
+
+export function App({projectRoot}: AppProps): React.JSX.Element {
+  const {exit} = useApp();
+  const [screen, setScreen] = useState<Screen>('home');
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [initialized, setInitialized] = useState(false);
+  const [doctor, setDoctor] = useState<DoctorReport>();
+  const [gitInfo, setGitInfo] = useState<GitInfo>();
+  const [runs, setRuns] = useState<RunRecord[]>([]);
+  const [workflow, setWorkflow] = useState<WorkflowDefinition>();
+  const [goal, setGoal] = useState('');
+  const [recoveryFrom, setRecoveryFrom] = useState<RunRecord>();
+  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [result, setResult] = useState<RunRecord>();
+  const [notice, setNotice] = useState<string>();
+  const [spinnerIndex, setSpinnerIndex] = useState(0);
+  const [useWorktree, setUseWorktree] = useState(false);
+  const abortController = useRef<AbortController | undefined>(undefined);
+
+  const actions = useMemo<MenuAction[]>(
+    () => [
+      ...WORKFLOWS.map(
+        (candidate): MenuAction => ({
+          type: 'workflow',
+          workflow: candidate,
+        }),
+      ),
+      ...(!initialized
+        ? [{type: 'init' as const, label: 'Initialize this project'}]
+        : []),
+      ...(doctor?.checks.find((check) => check.id === 'mcp')?.status === 'fail'
+        ? [{type: 'connect' as const, label: 'Connect Claude and Codex'}]
+        : []),
+      ...(runs[0] && runs[0].status !== 'completed'
+        ? [
+            {
+              type: 'resume' as const,
+              label: `Recover ${runs[0].workflowId}`,
+              run: runs[0],
+            },
+          ]
+        : []),
+      {type: 'doctor', label: 'System doctor'},
+      {type: 'runs', label: 'Recent runs'},
+      {type: 'exit', label: 'Exit'},
+    ],
+    [initialized, doctor, runs],
+  );
+
+  const refresh = async (): Promise<void> => {
+    const ready = await isProjectInitialized(projectRoot);
+    setInitialized(ready);
+    setDoctor(await runDoctor(projectRoot));
+    setGitInfo(await inspectGit(projectRoot));
+    setRuns(ready ? await recentRuns(projectRoot) : []);
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, [projectRoot]);
+
+  useEffect(() => {
+    setSelectedIndex((current) =>
+      Math.min(current, Math.max(0, actions.length - 1)),
+    );
+  }, [actions.length]);
+
+  useEffect(() => {
+    if (screen !== 'running' || !workflow) {
+      return;
+    }
+
+    const controller = new AbortController();
+    abortController.current = controller;
+    setEvents([]);
+    setResult(undefined);
+
+    void runWorkflow({
+      projectRoot,
+      workflowId: workflow.id,
+      goal,
+      useWorktree,
+      ...(recoveryFrom ? {recoveryFrom} : {}),
+      signal: controller.signal,
+      onEvent: (runEvent) => {
+        setEvents((current) => [...current, runEvent].slice(-50));
+      },
+    })
+      .then(({run}) => {
+        setResult(run);
+        setScreen('done');
+        return refresh();
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setResult({
+          schemaVersion: 1,
+          id: 'not-started',
+          workflowId: workflow.id,
+          goal,
+          status: 'failed',
+          projectRoot,
+          startedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          completedAt: new Date().toISOString(),
+          error: message,
+        });
+        setScreen('done');
+      });
+
+    return () => {
+      abortController.current = undefined;
+    };
+  }, [screen, workflow, goal, projectRoot, recoveryFrom, useWorktree]);
+
+  useEffect(() => {
+    if (screen !== 'running') {
+      return;
+    }
+    const timer = setInterval(() => {
+      setSpinnerIndex((current) => (current + 1) % SPINNER_FRAMES.length);
+    }, 120);
+    return () => clearInterval(timer);
+  }, [screen]);
+
+  useInput((input, key) => {
+    if (key.ctrl && input === 'c') {
+      if (screen === 'running') {
+        abortController.current?.abort();
+      } else {
+        exit();
+      }
+      return;
+    }
+
+    if (screen === 'home') {
+      if (input === 'q') {
+        exit();
+      } else if (key.upArrow || input === 'k') {
+        setSelectedIndex((current) =>
+          current === 0 ? actions.length - 1 : current - 1,
+        );
+      } else if (key.downArrow || input === 'j') {
+        setSelectedIndex((current) => (current + 1) % actions.length);
+      } else if (key.return) {
+        const action = actions[selectedIndex];
+        if (!action) {
+          return;
+        }
+        if (action.type === 'exit') {
+          exit();
+        } else if (action.type === 'doctor') {
+          setScreen('doctor');
+        } else if (action.type === 'runs') {
+          setScreen('runs');
+        } else if (action.type === 'init') {
+          void initializeProject(projectRoot).then((initResult) => {
+            setNotice(
+              `Initialized ${initResult.created.length} project files.`,
+            );
+            setSelectedIndex(0);
+            return refresh();
+          });
+        } else if (action.type === 'connect') {
+          setNotice('Configuring the local MCP bridge...');
+          void configureBridge().then((setupResult) => {
+            setNotice(setupResult.detail);
+            return refresh();
+          });
+        } else if (action.type === 'resume') {
+          const selected = WORKFLOWS.find(
+            (candidate) => candidate.id === action.run.workflowId,
+          );
+          if (selected) {
+            setWorkflow(selected);
+            setGoal(action.run.goal);
+            setRecoveryFrom(action.run);
+            setUseWorktree(false);
+            setScreen('running');
+          }
+        } else if (!initialized) {
+          setNotice('Initialize this project before starting a workflow.');
+        } else {
+          setWorkflow(action.workflow);
+          setGoal('');
+          setRecoveryFrom(undefined);
+          setUseWorktree(false);
+          setScreen('goal');
+        }
+      }
+      return;
+    }
+
+    if (screen === 'goal') {
+      if (key.escape) {
+        setScreen('home');
+      } else if (key.tab) {
+        if (gitInfo?.hasCommit) {
+          setUseWorktree((current) => !current);
+        }
+      } else if (key.return && goal.trim()) {
+        setScreen('running');
+      } else if (key.backspace || key.delete) {
+        setGoal((current) => Array.from(current).slice(0, -1).join(''));
+      } else if (input && !key.ctrl && !key.meta) {
+        setGoal((current) => `${current}${input.replace(/[\r\n]/g, ' ')}`);
+      }
+      return;
+    }
+
+    if ((screen === 'doctor' || screen === 'runs') && key.escape) {
+      setScreen('home');
+      return;
+    }
+
+    if (screen === 'done') {
+      if (input === 'q') {
+        exit();
+      } else if (key.return || key.escape) {
+        setScreen('home');
+      }
+    }
+  });
+
+  return (
+    <Box flexDirection="column" paddingX={1} width={80}>
+      <Header projectRoot={projectRoot} />
+      {screen === 'home' ? (
+        <HomeScreen
+          actions={actions}
+          selected={selectedIndex}
+          initialized={initialized}
+          {...(doctor ? {doctor} : {})}
+          {...(notice ? {notice} : {})}
+        />
+      ) : null}
+      {screen === 'goal' && workflow ? (
+        <GoalScreen
+          workflow={workflow}
+          goal={goal}
+          useWorktree={useWorktree}
+          {...(gitInfo ? {gitInfo} : {})}
+        />
+      ) : null}
+      {screen === 'running' && workflow ? (
+        <RunningScreen
+          workflow={workflow}
+          events={events}
+          spinner={SPINNER_FRAMES[spinnerIndex] ?? '-'}
+        />
+      ) : null}
+      {screen === 'doctor' ? <DoctorScreen report={doctor} /> : null}
+      {screen === 'runs' ? <RunsScreen runs={runs} /> : null}
+      {screen === 'done' ? <DoneScreen run={result} /> : null}
+    </Box>
+  );
+}

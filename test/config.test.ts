@@ -1,0 +1,61 @@
+import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {afterEach, describe, expect, it} from 'vitest';
+import {
+  initializeProject,
+  isProjectInitialized,
+  loadProjectConfig,
+  loadProjectState,
+} from '../src/core/config.js';
+
+const temporaryDirectories: string[] = [];
+
+async function temporaryProject(): Promise<string> {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-config-'));
+  temporaryDirectories.push(root);
+  return root;
+}
+
+afterEach(async () => {
+  await Promise.all(
+    temporaryDirectories.splice(0).map((root) =>
+      rm(root, {recursive: true, force: true}),
+    ),
+  );
+});
+
+describe('project initialization', () => {
+  it('creates durable project state without replacing existing files', async () => {
+    const root = await temporaryProject();
+    const first = await initializeProject(root);
+    const second = await initializeProject(root);
+
+    expect(first.created).toContain('.duetforge/config.json');
+    expect(first.created).toContain('.duetforge/PROJECT_BRIEF.md');
+    expect(second.created).toEqual([]);
+    expect(second.skipped).toContain('.duetforge/config.json');
+    expect(await isProjectInitialized(root)).toBe(true);
+
+    const config = await loadProjectConfig(root);
+    const state = await loadProjectState(root);
+    expect(config.projectName).toBe(path.basename(root));
+    expect(config.defaults).toEqual({
+      sandbox: 'workspace-write',
+      approvalPolicy: 'never',
+    });
+    expect(state.recentRunIds).toEqual([]);
+  });
+
+  it('keeps runtime logs out of version control', async () => {
+    const root = await temporaryProject();
+    await initializeProject(root);
+
+    const ignore = await readFile(
+      path.join(root, '.duetforge', '.gitignore'),
+      'utf8',
+    );
+    expect(ignore).toContain('runs/');
+    expect(ignore).toContain('run.lock');
+  });
+});
