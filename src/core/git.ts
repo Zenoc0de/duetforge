@@ -4,6 +4,7 @@ import path from 'node:path';
 import {execa} from 'execa';
 import {ensureDirectory, pathExists} from './files.js';
 import {resolveProjectPaths} from './paths.js';
+import {assertValidRunId} from './state.js';
 import type {WorkflowId} from './types.js';
 
 export interface GitInfo {
@@ -18,6 +19,17 @@ export interface WorktreeInfo {
   path: string;
   projectPath: string;
   branch: string;
+}
+
+export class WorktreeSetupError extends Error {
+  public constructor(worktree: WorktreeInfo, cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(
+      `Worktree ${worktree.path} was created, but setup failed: ${detail}`,
+      {cause},
+    );
+    this.name = 'WorktreeSetupError';
+  }
 }
 
 export interface GitWorktree {
@@ -111,8 +123,12 @@ export async function createIsolatedWorktree(
   projectRoot: string,
   runId: string,
   workflowId: WorkflowId,
-  options: {baseDirectory?: string} = {},
+  options: {
+    baseDirectory?: string;
+    onCreated?: (worktree: WorktreeInfo) => void | Promise<void>;
+  } = {},
 ): Promise<WorktreeInfo> {
+  assertValidRunId(runId);
   const info = await inspectGit(projectRoot);
   if (!info.isRepository || !info.root) {
     throw new Error('Worktree isolation requires a Git repository.');
@@ -160,14 +176,19 @@ export async function createIsolatedWorktree(
     );
   }
 
-  const isolatedProject = path.join(worktreePath, relativeProjectPath);
-  await copyDuetForgeState(projectRoot, isolatedProject);
-
-  return {
+  const worktree = {
     path: worktreePath,
-    projectPath: isolatedProject,
+    projectPath: path.join(worktreePath, relativeProjectPath),
     branch,
   };
+  try {
+    await options.onCreated?.(worktree);
+    await copyDuetForgeState(projectRoot, worktree.projectPath);
+  } catch (error) {
+    throw new WorktreeSetupError(worktree, error);
+  }
+
+  return worktree;
 }
 
 export async function listGitWorktrees(

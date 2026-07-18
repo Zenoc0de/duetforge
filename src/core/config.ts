@@ -139,8 +139,39 @@ export async function loadProjectConfig(
 
 export async function loadProjectState(root: string): Promise<ProjectState> {
   const paths = resolveProjectPaths(root);
-  const value = await readJsonFile<unknown>(paths.state);
-  return projectStateSchema.parse(value) as ProjectState;
+  let value: unknown;
+  try {
+    value = await readJsonFile<unknown>(paths.state);
+  } catch (error) {
+    const code =
+      error instanceof Error && 'code' in error
+        ? (error as NodeJS.ErrnoException).code
+        : undefined;
+    if (code === 'ENOENT') {
+      return {
+        schemaVersion: 1,
+        recentRunIds: [],
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    if (error instanceof SyntaxError) {
+      throw new Error(`Project state is corrupt: ${error.message}`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+
+  try {
+    return projectStateSchema.parse(value) as ProjectState;
+  } catch (error) {
+    throw new Error(
+      `Project state is corrupt: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      {cause: error},
+    );
+  }
 }
 
 export async function saveProjectState(

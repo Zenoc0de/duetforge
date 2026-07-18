@@ -1,4 +1,10 @@
-import {mkdtemp, readFile, rm} from 'node:fs/promises';
+import {
+  mkdtemp,
+  readFile,
+  rm,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {afterEach, describe, expect, it} from 'vitest';
@@ -8,6 +14,8 @@ import {
   loadProjectConfig,
   loadProjectState,
 } from '../src/core/config.js';
+import {resolveProjectPaths} from '../src/core/paths.js';
+import {updateProjectRunState} from '../src/core/state.js';
 
 const temporaryDirectories: string[] = [];
 
@@ -57,5 +65,32 @@ describe('project initialization', () => {
     );
     expect(ignore).toContain('runs/');
     expect(ignore).toContain('run.lock');
+  });
+
+  it('treats an absent runtime state file as empty recoverable state', async () => {
+    const root = await temporaryProject();
+    await initializeProject(root);
+    await unlink(resolveProjectPaths(root).state);
+
+    expect(await isProjectInitialized(root)).toBe(true);
+    await expect(loadProjectState(root)).resolves.toMatchObject({
+      schemaVersion: 1,
+      recentRunIds: [],
+    });
+
+    await updateProjectRunState(root, 'recovered-run', 'failed');
+    expect((await loadProjectState(root)).recentRunIds).toEqual([
+      'recovered-run',
+    ]);
+  });
+
+  it('still rejects a corrupt runtime state file', async () => {
+    const root = await temporaryProject();
+    await initializeProject(root);
+    await writeFile(resolveProjectPaths(root).state, '{not-json}\n');
+
+    await expect(loadProjectState(root)).rejects.toThrow(
+      /^Project state is corrupt:/,
+    );
   });
 });

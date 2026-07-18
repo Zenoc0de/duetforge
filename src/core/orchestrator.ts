@@ -1,4 +1,7 @@
 import {createInterface} from 'node:readline';
+import {realpath} from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import {execa} from 'execa';
 import {isProjectInitialized, loadProjectConfig} from './config.js';
 import {findExecutable} from './executables.js';
@@ -86,6 +89,64 @@ async function resolveClaude(explicit?: string): Promise<string> {
   return executable;
 }
 
+class WorkflowCancelledError extends Error {
+  public constructor() {
+    super('Run cancelled by the user.');
+    this.name = 'WorkflowCancelledError';
+  }
+}
+
+function isContainedPath(base: string, candidate: string): boolean {
+  const relative = path.relative(base, candidate);
+  return (
+    relative === '' ||
+    (!path.isAbsolute(relative) &&
+      relative !== '..' &&
+      !relative.startsWith(`..${path.sep}`))
+  );
+}
+
+async function validateRecoveryRoots(
+  projectRoot: string,
+  recoveryFrom: RunRecord,
+): Promise<void> {
+  if (!recoveryFrom.executionRoot || !recoveryFrom.worktree) {
+    return;
+  }
+
+  const projectRealRoot = await realpath(projectRoot);
+  const managedRoot = path.join(os.homedir(), '.duetforge', 'worktrees');
+  const managedRealRoot = await realpath(managedRoot).catch(() => undefined);
+  const allowedRoots = [
+    projectRealRoot,
+    ...(managedRealRoot ? [managedRealRoot] : []),
+  ];
+
+  for (const [label, candidate] of [
+    ['execution root', recoveryFrom.executionRoot],
+    ['worktree', recoveryFrom.worktree.path],
+  ] as const) {
+    let resolvedCandidate: string;
+    try {
+      resolvedCandidate = await realpath(candidate);
+    } catch {
+      throw new Error(
+        `Recovery ${label} could not be resolved: ${candidate}`,
+      );
+    }
+    if (
+      !allowedRoots.some((allowedRoot) =>
+        isContainedPath(allowedRoot, resolvedCandidate),
+      )
+    ) {
+      throw new Error(
+        `Refusing recovery: ${label} is outside the project and ` +
+          `managed DuetForge worktrees: ${candidate}`,
+      );
+    }
+  }
+}
+
 export async function runWorkflow(
   options: RunWorkflowOptions,
 ): Promise<RunWorkflowResult> {
@@ -93,199 +154,244 @@ export async function runWorkflow(
     throw new Error('A non-empty goal is required.');
   }
 
-  const prepared = await prepareWorkflow(options);
-  const {run} = prepared;
-  let prompt = prepared.prompt;
-  const releaseLock = await acquireRunLock(run.projectRoot, run.id);
   let aborted = options.signal?.aborted ?? false;
-  let sawFinalResult = false;
-  let finalResultFailed = false;
-
-  const emit = async (runEvent: RunEvent): Promise<void> => {
-    await appendRunEvent(run.projectRoot, run.id, runEvent);
-    await options.onEvent?.(runEvent);
+  let terminateSubprocess: (() => void) | undefined;
+  let subprocessSettlement: Promise<void> | undefined;
+  const abort = (): void => {
+    aborted = true;
+    terminateSubprocess?.();
   };
+  options.signal?.addEventListener('abort', abort, {once: true});
 
   try {
-    run.status = 'running';
-    await saveRunRecord(run);
-    await updateProjectRunState(run.projectRoot, run.id, 'running');
-    await emit({
-      timestamp: new Date().toISOString(),
-      kind: 'run',
-      message: `Started ${run.workflowId}`,
-      detail: run.goal,
-    });
+    const prepared = await prepareWorkflow(options);
+    const {run} = prepared;
+    let prompt = prepared.prompt;
+    const releaseLock = await acquireRunLock(run.projectRoot, run.id);
+    let sawFinalResult = false;
+    let finalResultFailed = false;
 
-    if (options.useWorktree) {
-      const worktree = await createIsolatedWorktree(
-        run.projectRoot,
-        run.id,
-        run.workflowId,
-      );
-      run.executionRoot = worktree.projectPath;
-      run.worktree = {
-        path: worktree.path,
-        branch: worktree.branch,
-      };
-      const config = await loadProjectConfig(run.projectRoot);
-      prompt = buildOrchestrationPrompt({
-        workflow: getWorkflow(run.workflowId),
-        config,
-        run,
-        ...(options.recoveryFrom ? {recoveryFrom: options.recoveryFrom} : {}),
-      });
+    const emit = async (runEvent: RunEvent): Promise<void> => {
+      await appendRunEvent(run.projectRoot, run.id, runEvent);
+      await options.onEvent?.(runEvent);
+    };
+
+    const throwIfAborted = (): void => {
+      if (aborted) {
+        throw new WorkflowCancelledError();
+      }
+    };
+
+    try {
+      throwIfAborted();
+      run.status = 'running';
       await saveRunRecord(run);
+      await updateProjectRunState(run.projectRoot, run.id, 'running');
       await emit({
         timestamp: new Date().toISOString(),
         kind: 'run',
-        message: 'Created isolated Git worktree',
-        detail: `${worktree.branch} at ${worktree.path}`,
+        message: `Started ${run.workflowId}`,
+        detail: run.goal,
       });
-    } else if (
-      options.recoveryFrom?.executionRoot &&
-      options.recoveryFrom.worktree
-    ) {
-      run.executionRoot = options.recoveryFrom.executionRoot;
-      run.worktree = options.recoveryFrom.worktree;
-      const config = await loadProjectConfig(run.projectRoot);
-      prompt = buildOrchestrationPrompt({
-        workflow: getWorkflow(run.workflowId),
-        config,
-        run,
-        recoveryFrom: options.recoveryFrom,
-      });
-      await saveRunRecord(run);
-    }
+      throwIfAborted();
 
-    const claude = await resolveClaude(options.claudePath);
-    const subprocess = execa(
-      claude,
-      [
-        '-p',
-        '--permission-mode',
-        'dontAsk',
-        '--tools',
-        'ToolSearch,mcp__codex__codex,mcp__codex__codex-reply',
-        '--allowedTools',
-        'mcp__codex__codex,mcp__codex__codex-reply',
-        '--output-format',
-        'stream-json',
-        '--verbose',
-        prompt,
-      ],
-      {
-        cwd: run.executionRoot ?? run.projectRoot,
-        reject: false,
-        stdout: 'pipe',
-        stderr: 'pipe',
-        forceKillAfterDelay: 5_000,
-        env: {
-          ...process.env,
-          NO_COLOR: '1',
-          FORCE_COLOR: '0',
+      if (options.useWorktree) {
+        const worktree = await createIsolatedWorktree(
+          run.projectRoot,
+          run.id,
+          run.workflowId,
+          {
+            onCreated: async (createdWorktree) => {
+              run.executionRoot = createdWorktree.projectPath;
+              run.worktree = {
+                path: createdWorktree.path,
+                branch: createdWorktree.branch,
+              };
+              await saveRunRecord(run);
+            },
+          },
+        );
+        throwIfAborted();
+        const config = await loadProjectConfig(run.projectRoot);
+        prompt = buildOrchestrationPrompt({
+          workflow: getWorkflow(run.workflowId),
+          config,
+          run,
+          ...(options.recoveryFrom
+            ? {recoveryFrom: options.recoveryFrom}
+            : {}),
+        });
+        await emit({
+          timestamp: new Date().toISOString(),
+          kind: 'run',
+          message: 'Created isolated Git worktree',
+          detail: `${worktree.branch} at ${worktree.path}`,
+        });
+        throwIfAborted();
+      } else if (
+        options.recoveryFrom?.executionRoot &&
+        options.recoveryFrom.worktree
+      ) {
+        await validateRecoveryRoots(run.projectRoot, options.recoveryFrom);
+        throwIfAborted();
+        run.executionRoot = options.recoveryFrom.executionRoot;
+        run.worktree = options.recoveryFrom.worktree;
+        const config = await loadProjectConfig(run.projectRoot);
+        prompt = buildOrchestrationPrompt({
+          workflow: getWorkflow(run.workflowId),
+          config,
+          run,
+          recoveryFrom: options.recoveryFrom,
+        });
+        await saveRunRecord(run);
+      }
+
+      const claude = await resolveClaude(options.claudePath);
+      throwIfAborted();
+      const subprocess = execa(
+        claude,
+        [
+          '-p',
+          '--permission-mode',
+          'dontAsk',
+          '--tools',
+          'ToolSearch,mcp__codex__codex,mcp__codex__codex-reply',
+          '--allowedTools',
+          'mcp__codex__codex,mcp__codex__codex-reply',
+          '--output-format',
+          'stream-json',
+          '--verbose',
+          prompt,
+        ],
+        {
+          cwd: run.executionRoot ?? run.projectRoot,
+          reject: false,
+          stdout: 'pipe',
+          stderr: 'pipe',
+          forceKillAfterDelay: 5_000,
+          env: {
+            ...process.env,
+            NO_COLOR: '1',
+            FORCE_COLOR: '0',
+          },
         },
-      },
-    );
-
-    const abort = (): void => {
-      aborted = true;
-      subprocess.kill('SIGTERM');
-    };
-    options.signal?.addEventListener('abort', abort, {once: true});
-
-    const consumeStdout = async (): Promise<void> => {
-      if (!subprocess.stdout) {
-        return;
+      );
+      terminateSubprocess = () => {
+        try {
+          subprocess.kill('SIGTERM');
+        } catch {
+          // Preserve the execution error; settlement still gates finalization.
+        }
+      };
+      subprocessSettlement = subprocess.then(
+        () => undefined,
+        () => undefined,
+      );
+      if (aborted) {
+        terminateSubprocess();
       }
 
-      const lines = createInterface({
-        input: subprocess.stdout,
-        crlfDelay: Number.POSITIVE_INFINITY,
-      });
-      for await (const line of lines) {
-        const parsed = parseClaudeStreamLine(line);
-        if (parsed.sessionId) {
-          run.claudeSessionId = parsed.sessionId;
+      const consumeStdout = async (): Promise<void> => {
+        if (!subprocess.stdout) {
+          return;
         }
-        if (parsed.finalResult) {
-          run.summary = parsed.finalResult;
-          sawFinalResult = true;
+
+        const lines = createInterface({
+          input: subprocess.stdout,
+          crlfDelay: Number.POSITIVE_INFINITY,
+        });
+        for await (const line of lines) {
+          const parsed = parseClaudeStreamLine(line);
+          if (parsed.sessionId) {
+            run.claudeSessionId = parsed.sessionId;
+          }
+          if (parsed.finalResult) {
+            run.summary = parsed.finalResult;
+            sawFinalResult = true;
+          }
+          if (parsed.failed === true) {
+            finalResultFailed = true;
+          }
+          for (const runEvent of parsed.events) {
+            await emit(runEvent);
+          }
         }
-        if (parsed.failed === true) {
-          finalResultFailed = true;
+      };
+
+      const consumeStderr = async (): Promise<void> => {
+        if (!subprocess.stderr) {
+          return;
         }
-        for (const runEvent of parsed.events) {
-          await emit(runEvent);
+
+        const lines = createInterface({
+          input: subprocess.stderr,
+          crlfDelay: Number.POSITIVE_INFINITY,
+        });
+        for await (const line of lines) {
+          const detail = compactText(redactSecrets(line));
+          if (detail) {
+            await emit({
+              timestamp: new Date().toISOString(),
+              kind: 'warning',
+              message: 'Claude diagnostic',
+              detail,
+            });
+          }
         }
+      };
+
+      const [, , result] = await Promise.all([
+        consumeStdout(),
+        consumeStderr(),
+        subprocess,
+      ]);
+
+      if (aborted) {
+        run.status = 'cancelled';
+        run.error = 'Run cancelled by the user.';
+      } else if (
+        result.exitCode !== 0 ||
+        !sawFinalResult ||
+        finalResultFailed
+      ) {
+        run.status = 'failed';
+        run.error =
+          compactText(result.stderr || result.stdout || '') ||
+          `Claude exited with code ${result.exitCode ?? 'unknown'}.`;
+      } else {
+        run.status = 'completed';
       }
-    };
-
-    const consumeStderr = async (): Promise<void> => {
-      if (!subprocess.stderr) {
-        return;
-      }
-
-      const lines = createInterface({
-        input: subprocess.stderr,
-        crlfDelay: Number.POSITIVE_INFINITY,
-      });
-      for await (const line of lines) {
-        const detail = compactText(redactSecrets(line));
-        if (detail) {
-          await emit({
-            timestamp: new Date().toISOString(),
-            kind: 'warning',
-            message: 'Claude diagnostic',
-            detail,
-          });
-        }
-      }
-    };
-
-    const [, , result] = await Promise.all([
-      consumeStdout(),
-      consumeStderr(),
-      subprocess,
-    ]);
-    options.signal?.removeEventListener('abort', abort);
-
-    if (aborted) {
-      run.status = 'cancelled';
-      run.error = 'Run cancelled by the user.';
-    } else if (
-      result.exitCode !== 0 ||
-      !sawFinalResult ||
-      finalResultFailed
-    ) {
-      run.status = 'failed';
-      run.error =
-        compactText(result.stderr || result.stdout || '') ||
-        `Claude exited with code ${result.exitCode ?? 'unknown'}.`;
-    } else {
-      run.status = 'completed';
-    }
-  } catch (error) {
-    run.status = aborted ? 'cancelled' : 'failed';
-    run.error = redactSecrets(
-      error instanceof Error ? error.message : String(error),
-    );
-    await emit({
-      timestamp: new Date().toISOString(),
-      kind: run.status === 'cancelled' ? 'warning' : 'error',
-      message:
-        run.status === 'cancelled' ? 'Run cancelled' : 'Run execution failed',
-      detail: run.error,
-    });
-  } finally {
-    run.completedAt = new Date().toISOString();
-    try {
-      await saveRunRecord(run);
-      await updateProjectRunState(run.projectRoot, run.id, run.status);
+    } catch (error) {
+      terminateSubprocess?.();
+      await subprocessSettlement;
+      run.status =
+        aborted || error instanceof WorkflowCancelledError
+          ? 'cancelled'
+          : 'failed';
+      run.error = redactSecrets(
+        error instanceof Error ? error.message : String(error),
+      );
+      await emit({
+        timestamp: new Date().toISOString(),
+        kind: run.status === 'cancelled' ? 'warning' : 'error',
+        message:
+          run.status === 'cancelled'
+            ? 'Run cancelled'
+            : 'Run execution failed',
+        detail: run.error,
+      }).catch(() => undefined);
     } finally {
-      await releaseLock();
+      run.completedAt = new Date().toISOString();
+      try {
+        await saveRunRecord(run);
+        await updateProjectRunState(run.projectRoot, run.id, run.status);
+      } finally {
+        await releaseLock();
+      }
     }
-  }
 
-  return {run, prompt};
+    return {run, prompt};
+  } finally {
+    options.signal?.removeEventListener('abort', abort);
+  }
 }

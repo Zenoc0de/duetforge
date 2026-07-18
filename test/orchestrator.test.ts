@@ -1,10 +1,21 @@
-import {chmod, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {
+  access,
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {afterEach, describe, expect, it} from 'vitest';
 import {initializeProject, loadProjectState} from '../src/core/config.js';
 import {runWorkflow} from '../src/core/orchestrator.js';
 import {resolveProjectPaths} from '../src/core/paths.js';
+import {createRunRecord} from '../src/core/state.js';
 import type {RunEvent} from '../src/core/types.js';
 
 const roots: string[] = [];
@@ -29,6 +40,55 @@ console.log(JSON.stringify({type:"result",subtype:${JSON.stringify(
   )},is_error:${options.failed ? 'true' : 'false'},result:${JSON.stringify(
     options.failed ? 'Fake workflow failed.' : 'Fake workflow passed.',
   )}}));
+`;
+  await writeFile(target, script, 'utf8');
+  await chmod(target, 0o755);
+  return target;
+}
+
+async function markerClaude(
+  root: string,
+  marker: string,
+  options: {
+    waitForSignal?: boolean;
+    settlementLog?: string;
+    settlementDelayMs?: number;
+  } = {},
+): Promise<string> {
+  const target = path.join(root, `fake-claude-${path.basename(marker)}`);
+  const lock = path.join(root, '.duetforge', 'run.lock');
+  const script = `#!/usr/bin/env node
+import {appendFileSync, existsSync, writeFileSync} from "node:fs";
+const marker = ${JSON.stringify(marker)};
+const lock = ${JSON.stringify(lock)};
+const settlementLog = ${JSON.stringify(options.settlementLog)};
+if (${options.waitForSignal ? 'true' : 'false'}) {
+  process.on("SIGTERM", () => {
+    if (settlementLog) {
+      setTimeout(() => {
+        appendFileSync(settlementLog, "child-exited\\n");
+        process.exit(0);
+      }, ${options.settlementDelayMs ?? 0});
+    } else {
+      writeFileSync(marker, existsSync(lock) ? "lock-present" : "lock-missing");
+      process.exit(0);
+    }
+  });
+  console.log(JSON.stringify({
+    type: "system",
+    subtype: "init",
+    session_id: "waiting-session"
+  }));
+  setInterval(() => {}, 1000);
+} else {
+  writeFileSync(marker, "spawned");
+  console.log(JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "finished"
+  }));
+}
 `;
   await writeFile(target, script, 'utf8');
   await chmod(target, 0o755);
@@ -86,5 +146,124 @@ describe('workflow runner', () => {
 
     expect(run.status).toBe('failed');
     expect(run.summary).toBe('Fake workflow failed.');
+  });
+
+  it('does not spawn Claude when the signal is already aborted', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-aborted-'));
+    roots.push(root);
+    await initializeProject(root);
+    const marker = path.join(root, 'spawned');
+    const claudePath = await markerClaude(root, marker);
+    const controller = new AbortController();
+    controller.abort();
+
+    const {run} = await runWorkflow({
+      projectRoot: root,
+      workflowId: 'bug-fix',
+      goal: 'Do not start this run',
+      claudePath,
+      signal: controller.signal,
+    });
+
+    expect(run.status).toBe('cancelled');
+    await expect(access(marker)).rejects.toThrow();
+    await expect(
+      access(resolveProjectPaths(root).lock),
+    ).rejects.toThrow();
+  });
+
+  it('kills an aborted subprocess before releasing the lock', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-cancel-'));
+    roots.push(root);
+    await initializeProject(root);
+    const marker = path.join(root, 'terminated');
+    const claudePath = await markerClaude(root, marker, {
+      waitForSignal: true,
+    });
+    const controller = new AbortController();
+
+    const {run} = await runWorkflow({
+      projectRoot: root,
+      workflowId: 'bug-fix',
+      goal: 'Cancel a running child',
+      claudePath,
+      signal: controller.signal,
+      onEvent: (runEvent) => {
+        if (runEvent.message === 'Claude lead session started') {
+          controller.abort();
+        }
+      },
+    });
+
+    expect(run.status).toBe('cancelled');
+    expect(await readFile(marker, 'utf8')).toBe('lock-present');
+    await expect(
+      access(resolveProjectPaths(root).lock),
+    ).rejects.toThrow();
+  });
+
+  it('waits for callback-failed child settlement before unlocking', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-callback-'));
+    roots.push(root);
+    await initializeProject(root);
+    const orderingLog = path.join(root, 'settlement-order');
+    const claudePath = await markerClaude(root, orderingLog, {
+      waitForSignal: true,
+      settlementLog: orderingLog,
+      settlementDelayMs: 300,
+    });
+
+    const {run} = await runWorkflow({
+      projectRoot: root,
+      workflowId: 'bug-fix',
+      goal: 'Fail event delivery',
+      claudePath,
+      onEvent: (runEvent) => {
+        if (runEvent.message === 'Claude lead session started') {
+          throw new Error('callback exploded');
+        }
+      },
+    });
+
+    expect(run.status).toBe('failed');
+    expect(run.error).toBe('callback exploded');
+    await appendFile(orderingLog, 'lock-released\n');
+    await delay(400);
+    expect((await readFile(orderingLog, 'utf8')).trim().split('\n')).toEqual([
+      'child-exited',
+      'lock-released',
+    ]);
+    await expect(
+      access(resolveProjectPaths(root).lock),
+    ).rejects.toThrow();
+  });
+
+  it('refuses recovery roots outside the project and managed worktrees', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-recovery-'));
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'duetforge-outside-'));
+    roots.push(root, outside);
+    await initializeProject(root);
+    await mkdir(path.join(outside, 'project'));
+    const marker = path.join(root, 'spawned');
+    const claudePath = await markerClaude(root, marker);
+    const previous = createRunRecord(root, 'bug-fix', 'Original run');
+    previous.status = 'failed';
+    previous.executionRoot = path.join(outside, 'project');
+    previous.worktree = {
+      path: outside,
+      branch: 'tampered',
+    };
+
+    const {run} = await runWorkflow({
+      projectRoot: root,
+      workflowId: previous.workflowId,
+      goal: previous.goal,
+      recoveryFrom: previous,
+      claudePath,
+    });
+
+    expect(run.status).toBe('failed');
+    expect(run.error).toContain('outside the project');
+    await expect(access(marker)).rejects.toThrow();
   });
 });

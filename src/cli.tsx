@@ -12,6 +12,7 @@ import {
 } from './core/git.js';
 import {prepareWorkflow, runWorkflow} from './core/orchestrator.js';
 import {
+  assertValidRunId,
   latestRun,
   loadRunEvents,
   loadRunRecord,
@@ -44,6 +45,31 @@ function fail(error: unknown): never {
   const message = error instanceof Error ? error.message : String(error);
   process.stderr.write(`duetforge: ${message}\n`);
   process.exit(1);
+}
+
+async function withRunSignals<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  let sawSigint = false;
+  const onSigint = (): void => {
+    if (sawSigint) {
+      process.exit(130);
+    }
+    sawSigint = true;
+    controller.abort();
+  };
+  const onSigterm = (): void => {
+    controller.abort();
+  };
+  process.on('SIGINT', onSigint);
+  process.on('SIGTERM', onSigterm);
+  try {
+    return await operation(controller.signal);
+  } finally {
+    process.removeListener('SIGINT', onSigint);
+    process.removeListener('SIGTERM', onSigterm);
+  }
 }
 
 const program = new Command()
@@ -187,6 +213,9 @@ program
   .action(async (runId: string | undefined, options: {json: boolean}) => {
     try {
       const root = projectRoot(program);
+      if (runId) {
+        assertValidRunId(runId);
+      }
       const selectedRun = runId
         ? await loadRunRecord(root, runId)
         : await latestRun(root);
@@ -293,19 +322,22 @@ program
           return;
         }
 
-        const {run} = await runWorkflow({
-          projectRoot: root,
-          workflowId: workflowValue,
-          goal: options.goal,
-          useWorktree: options.worktree,
-          ...(!options.json && !options.quiet
-            ? {
-                onEvent: (runEvent) => {
-                  process.stdout.write(`${formatRunEvent(runEvent)}\n`);
-                },
-              }
-            : {}),
-        });
+        const {run} = await withRunSignals((signal) =>
+          runWorkflow({
+            projectRoot: root,
+            workflowId: workflowValue,
+            goal: options.goal,
+            useWorktree: options.worktree,
+            signal,
+            ...(!options.json && !options.quiet
+              ? {
+                  onEvent: (runEvent) => {
+                    process.stdout.write(`${formatRunEvent(runEvent)}\n`);
+                  },
+                }
+              : {}),
+          }),
+        );
         if (options.json) {
           printJson(run);
         } else {
@@ -336,19 +368,22 @@ program
         throw new Error('The latest run already completed successfully.');
       }
 
-      const {run} = await runWorkflow({
-        projectRoot: root,
-        workflowId: previous.workflowId,
-        goal: previous.goal,
-        recoveryFrom: previous,
-        ...(!options.json && !options.quiet
-          ? {
-              onEvent: (runEvent) => {
-                process.stdout.write(`${formatRunEvent(runEvent)}\n`);
-              },
-            }
-          : {}),
-      });
+      const {run} = await withRunSignals((signal) =>
+        runWorkflow({
+          projectRoot: root,
+          workflowId: previous.workflowId,
+          goal: previous.goal,
+          recoveryFrom: previous,
+          signal,
+          ...(!options.json && !options.quiet
+            ? {
+                onEvent: (runEvent) => {
+                  process.stdout.write(`${formatRunEvent(runEvent)}\n`);
+                },
+              }
+            : {}),
+        }),
+      );
       if (options.json) {
         printJson(run);
       } else {

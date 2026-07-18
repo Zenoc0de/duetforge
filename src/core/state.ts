@@ -1,6 +1,7 @@
 import {appendFile, open, readFile, unlink} from 'node:fs/promises';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {z} from 'zod';
 import {
   ensureDirectory,
   pathExists,
@@ -20,12 +21,53 @@ import type {
   RunStatus,
   WorkflowId,
 } from './types.js';
+import {WORKFLOW_IDS} from './types.js';
 
 interface LockData {
   pid: number;
   runId: string;
   createdAt: string;
 }
+
+const RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
+
+const runIdSchema = z
+  .string()
+  .regex(
+    RUN_ID_PATTERN,
+    'must contain only letters, numbers, dots, underscores, and hyphens',
+  )
+  .refine((value) => !value.includes('..'), {
+    message: 'must not contain ".."',
+  });
+
+const runRecordSchema = z.object({
+  schemaVersion: z.literal(1),
+  id: runIdSchema,
+  workflowId: z.enum(WORKFLOW_IDS),
+  goal: z.string(),
+  status: z.enum([
+    'pending',
+    'running',
+    'completed',
+    'failed',
+    'cancelled',
+  ]),
+  projectRoot: z.string().min(1),
+  executionRoot: z.string().min(1).optional(),
+  worktree: z
+    .object({
+      path: z.string().min(1),
+      branch: z.string().min(1),
+    })
+    .optional(),
+  startedAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  completedAt: z.iso.datetime().optional(),
+  claudeSessionId: z.string().min(1).optional(),
+  summary: z.string().optional(),
+  error: z.string().optional(),
+}).strict();
 
 export class RunLockedError extends Error {
   public constructor(public readonly lock: LockData) {
@@ -36,11 +78,22 @@ export class RunLockedError extends Error {
   }
 }
 
+export function assertValidRunId(runId: string): void {
+  const result = runIdSchema.safeParse(runId);
+  if (!result.success) {
+    throw new Error(
+      `Invalid run ID "${runId}". Run IDs ${result.error.issues[0]?.message}.`,
+    );
+  }
+}
+
 function runRecordPath(root: string, runId: string): string {
+  assertValidRunId(runId);
   return path.join(resolveProjectPaths(root).runs, `${runId}.json`);
 }
 
 function runEventsPath(root: string, runId: string): string {
+  assertValidRunId(runId);
   return path.join(resolveProjectPaths(root).runs, `${runId}.jsonl`);
 }
 
@@ -93,7 +146,19 @@ export async function loadRunRecord(
   root: string,
   runId: string,
 ): Promise<RunRecord> {
-  return readJsonFile<RunRecord>(runRecordPath(root, runId));
+  const value = await readJsonFile<unknown>(runRecordPath(root, runId));
+  const result = runRecordSchema.safeParse(value);
+  if (!result.success) {
+    throw new Error(
+      `Run record "${runId}" is invalid: ${result.error.message}`,
+    );
+  }
+  if (result.data.id !== runId) {
+    throw new Error(
+      `Run record "${runId}" has mismatched ID "${result.data.id}".`,
+    );
+  }
+  return result.data as RunRecord;
 }
 
 export async function appendRunEvent(

@@ -6,7 +6,10 @@ import {
 } from '../core/config.js';
 import {runDoctor} from '../core/doctor.js';
 import {inspectGit, type GitInfo} from '../core/git.js';
-import {runWorkflow} from '../core/orchestrator.js';
+import {
+  runWorkflow,
+  type RunWorkflowResult,
+} from '../core/orchestrator.js';
 import {recentRuns} from '../core/state.js';
 import {configureBridge} from '../core/setup.js';
 import {WORKFLOWS} from '../workflows/catalog.js';
@@ -34,6 +37,33 @@ interface AppProps {
 }
 
 const SPINNER_FRAMES = ['-', '\\', '|', '/'] as const;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function finishRun(
+  execution: Promise<RunWorkflowResult>,
+  refresh: () => Promise<void>,
+  onCompleted: (run: RunRecord) => void,
+  onExecutionError: (error: unknown) => void,
+  onRefreshError: (error: unknown) => void,
+): Promise<void> {
+  let run: RunRecord;
+  try {
+    ({run} = await execution);
+  } catch (error) {
+    onExecutionError(error);
+    return;
+  }
+
+  onCompleted(run);
+  try {
+    await refresh();
+  } catch (error) {
+    onRefreshError(error);
+  }
+}
 
 export function Header({projectRoot}: AppProps): React.JSX.Element {
   return (
@@ -275,8 +305,10 @@ function RunsScreen({runs}: {runs: RunRecord[]}): React.JSX.Element {
 
 function DoneScreen({
   run,
+  notice,
 }: {
   run: RunRecord | undefined;
+  notice?: string;
 }): React.JSX.Element {
   if (!run) {
     return <Text color="red">The run ended without a result.</Text>;
@@ -309,6 +341,7 @@ function DoneScreen({
         </Box>
       ) : null}
       {run.error ? <Text color="red">Error: {run.error}</Text> : null}
+      {notice ? <Text color="yellow">{notice}</Text> : null}
       <Help>Enter home  q quit</Help>
     </Box>
   );
@@ -371,7 +404,9 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
   };
 
   useEffect(() => {
-    void refresh();
+    void refresh().catch((error: unknown) => {
+      setNotice(`Refresh failed: ${errorMessage(error)}`);
+    });
   }, [projectRoot]);
 
   useEffect(() => {
@@ -389,8 +424,9 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
     abortController.current = controller;
     setEvents([]);
     setResult(undefined);
+    setNotice(undefined);
 
-    void runWorkflow({
+    const execution = runWorkflow({
       projectRoot,
       workflowId: workflow.id,
       goal,
@@ -400,14 +436,15 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
       onEvent: (runEvent) => {
         setEvents((current) => [...current, runEvent].slice(-50));
       },
-    })
-      .then(({run}) => {
+    });
+    void finishRun(
+      execution,
+      refresh,
+      (run) => {
         setResult(run);
         setScreen('done');
-        return refresh();
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
+      },
+      (error) => {
         setResult({
           schemaVersion: 1,
           id: 'not-started',
@@ -418,13 +455,24 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
           startedAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
           completedAt: new Date().toISOString(),
-          error: message,
+          error: errorMessage(error),
         });
         setScreen('done');
-      });
+      },
+      (error) => {
+        setNotice(
+          `Run completed, but refresh failed: ${errorMessage(error)}`,
+        );
+      },
+    ).catch((error: unknown) => {
+      setNotice(`Could not finalize the run view: ${errorMessage(error)}`);
+    });
 
     return () => {
-      abortController.current = undefined;
+      controller.abort();
+      if (abortController.current === controller) {
+        abortController.current = undefined;
+      }
     };
   }, [screen, workflow, goal, projectRoot, recoveryFrom, useWorktree]);
 
@@ -469,19 +517,27 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
         } else if (action.type === 'runs') {
           setScreen('runs');
         } else if (action.type === 'init') {
-          void initializeProject(projectRoot).then((initResult) => {
-            setNotice(
-              `Initialized ${initResult.created.length} project files.`,
-            );
-            setSelectedIndex(0);
-            return refresh();
-          });
+          void initializeProject(projectRoot)
+            .then((initResult) => {
+              setNotice(
+                `Initialized ${initResult.created.length} project files.`,
+              );
+              setSelectedIndex(0);
+              return refresh();
+            })
+            .catch((error: unknown) => {
+              setNotice(`Initialization failed: ${errorMessage(error)}`);
+            });
         } else if (action.type === 'connect') {
           setNotice('Configuring the local MCP bridge...');
-          void configureBridge().then((setupResult) => {
-            setNotice(setupResult.detail);
-            return refresh();
-          });
+          void configureBridge()
+            .then((setupResult) => {
+              setNotice(setupResult.detail);
+              return refresh();
+            })
+            .catch((error: unknown) => {
+              setNotice(`Bridge setup failed: ${errorMessage(error)}`);
+            });
         } else if (action.type === 'resume') {
           const selected = WORKFLOWS.find(
             (candidate) => candidate.id === action.run.workflowId,
@@ -566,7 +622,12 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
       ) : null}
       {screen === 'doctor' ? <DoctorScreen report={doctor} /> : null}
       {screen === 'runs' ? <RunsScreen runs={runs} /> : null}
-      {screen === 'done' ? <DoneScreen run={result} /> : null}
+      {screen === 'done' ? (
+        <DoneScreen
+          run={result}
+          {...(notice ? {notice} : {})}
+        />
+      ) : null}
     </Box>
   );
 }
