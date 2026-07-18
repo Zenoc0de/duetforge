@@ -8,6 +8,7 @@ Run `duetforge` without arguments in an interactive terminal.
 - `Enter`: select or start
 - `Esc`: return to the previous screen
 - `Tab`: toggle Git worktree isolation on the goal screen
+- `Ctrl+S`: save the current workflow, goal, and isolation as an automation
 - `Ctrl+C`: cancel an active run or exit an idle screen
 - `q`: exit from the home or result screen
 
@@ -15,14 +16,24 @@ Run `duetforge` without arguments in an interactive terminal.
 
 ### Home
 
-Shows project initialization, connection health, available workflows, recovery,
-system diagnostics, and recent runs.
+Shows project initialization, connection health, available workflows, saved
+automations, recovery, system diagnostics, and recent runs.
 
 ### Goal
 
 Collects one concrete outcome and shows the active isolation mode. When the
 source checkout is dirty, it explains whether those changes will be visible or
 excluded.
+
+### Save Automation
+
+Names the current workflow launch for repeated use. Saving does not start agent
+work.
+
+### Saved Automations
+
+Lists project automations with their workflow, isolation mode, and goal.
+`Enter` launches the selected automation through the normal workflow runner.
 
 ### Running
 

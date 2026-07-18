@@ -8,7 +8,8 @@ Developer
    v
 DuetForge CLI / Ink TUI
    |
-   +-- project config, durable Markdown, run state, redacted logs
+   +-- project config, saved automations, durable Markdown, run state
+   +-- redacted logs
    |
    v
 Claude Code process
@@ -65,6 +66,9 @@ Each run has:
 - A JSON Lines event log in `.duetforge/runs/<run-id>.jsonl`
 - A status entry in `.duetforge/state.json`
 - Durable human-readable decisions in the tracked Markdown files
+
+Reusable launches are stored in tracked `.duetforge/automations.json`. They
+resolve into the same workflow runner as direct CLI and TUI launches.
 
 Only one run may hold `.duetforge/run.lock`. Dead-process locks are cleared on
 the next run.

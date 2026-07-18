@@ -26,6 +26,7 @@ repository, and does not collect telemetry.
 - Secret-redacted event logs and one-run-at-a-time project locking.
 - Crash recovery that starts fresh agent sessions from durable state.
 - Optional Git worktree isolation on a dedicated branch.
+- Named automations for safely repeating project workflows.
 - Scriptable commands and JSON output for automation.
 
 ## Requirements
@@ -122,6 +123,26 @@ Recovery intentionally starts a new Claude process and new Codex sessions.
 Durable `.duetforge` files provide continuity; old MCP thread IDs are never
 reused after the server process ends.
 
+## Reusable Automations
+
+Save a workflow once and run it again without retyping the goal:
+
+```bash
+duetforge automation add "Regression Sweep" \
+  --workflow test-suite \
+  --goal "Map current risk and add the highest-value missing regression tests" \
+  --worktree
+
+duetforge automation run regression-sweep
+```
+
+In the TUI, prepare a workflow goal and press `Ctrl+S` to save it. Open
+**Saved automations** from the home screen to run it later.
+
+Automations are explicit manual launches, not background schedules. See
+[docs/AUTOMATIONS.md](docs/AUTOMATIONS.md) for management commands and storage
+details.
+
 ## Commands
 
 | Command | Purpose |
@@ -132,6 +153,11 @@ reused after the server process ends.
 | `duetforge init [path]` | Create durable project state |
 | `duetforge workflows` | List available workflows |
 | `duetforge run <workflow>` | Execute a coordinated agent run |
+| `duetforge automation add <name>` | Save a reusable workflow and goal |
+| `duetforge automation list` | List saved automations |
+| `duetforge automation show <id>` | Inspect one saved automation |
+| `duetforge automation run <id>` | Run a saved automation |
+| `duetforge automation remove <id>` | Remove a saved automation |
 | `duetforge resume` | Recover the latest incomplete run |
 | `duetforge status` | Show initialization and recent runs |
 | `duetforge logs [run-id]` | Read a redacted run event log |
@@ -148,6 +174,7 @@ options.
 ```text
 .duetforge/
 ├── config.json
+├── automations.json
 ├── PROJECT_BRIEF.md
 ├── TASKS.md
 ├── ACCEPTANCE_CRITERIA.md
@@ -184,12 +211,13 @@ npm run check
 
 The test suite covers project initialization, workflow contracts, redaction,
 stream parsing, run locks, setup idempotency, Git worktrees, the orchestrator,
-and TUI rendering.
+saved automations, and TUI rendering.
 
 ## Project Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Workflow contracts](docs/WORKFLOWS.md)
+- [Automations](docs/AUTOMATIONS.md)
 - [Terminal UI](docs/TERMINAL_UI.md)
 - [Security model](docs/SECURITY_MODEL.md)
 - [Roadmap](ROADMAP.md)

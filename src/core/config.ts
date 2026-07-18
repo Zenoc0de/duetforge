@@ -102,9 +102,15 @@ export async function initializeProject(
     recentRunIds: [],
     updatedAt: now,
   };
+  const automations = {
+    schemaVersion: 1,
+    automations: [],
+    updatedAt: now,
+  };
 
   const entries: Array<[string, string]> = [
     [paths.config, `${JSON.stringify(config, null, 2)}\n`],
+    [paths.automations, `${JSON.stringify(automations, null, 2)}\n`],
     [paths.state, `${JSON.stringify(state, null, 2)}\n`],
     ...Object.entries(INITIAL_FILES).map(([name, content]) => [
       path.join(paths.duetforge, name),

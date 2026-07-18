@@ -6,6 +6,7 @@ export interface ProjectPaths {
   root: string;
   duetforge: string;
   config: string;
+  automations: string;
   state: string;
   brief: string;
   tasks: string;
@@ -23,6 +24,7 @@ export function resolveProjectPaths(root: string): ProjectPaths {
     root: absoluteRoot,
     duetforge,
     config: path.join(duetforge, 'config.json'),
+    automations: path.join(duetforge, 'automations.json'),
     state: path.join(duetforge, 'state.json'),
     brief: path.join(duetforge, 'PROJECT_BRIEF.md'),
     tasks: path.join(duetforge, 'TASKS.md'),

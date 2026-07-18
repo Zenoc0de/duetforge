@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {execa} from 'execa';
 import {describe, expect, it} from 'vitest';
+import {saveAutomation} from '../src/core/automations.js';
 import {initializeProject} from '../src/core/config.js';
 import {
   createIsolatedWorktree,
@@ -41,6 +42,11 @@ describe('Git isolation', () => {
     await execa('git', ['-C', repository, 'add', 'README.md']);
     await execa('git', ['-C', repository, 'commit', '-m', 'Initial fixture']);
     await initializeProject(repository);
+    await saveAutomation(repository, {
+      name: 'Fixture Review',
+      workflowId: 'review-refactor',
+      goal: 'Review the isolated fixture',
+    });
 
     let worktreePath: string | undefined;
     try {
@@ -63,6 +69,12 @@ describe('Git isolation', () => {
           'utf8',
         ),
       ).toContain('"leader": "claude"');
+      expect(
+        await readFile(
+          path.join(worktree.projectPath, '.duetforge', 'automations.json'),
+          'utf8',
+        ),
+      ).toContain('"id": "fixture-review"');
     } finally {
       if (worktreePath) {
         await execa(

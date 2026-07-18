@@ -18,6 +18,11 @@
 
 ## Done
 
+- [x] Add project-local reusable automations with create, list, inspect, run,
+  replace, and remove operations.
+- [x] Add TUI flows to save prepared goals and launch saved automations.
+- [x] Copy automation state into isolated worktrees and preserve normal run
+  locking, logging, cancellation, and recovery behavior.
 - [x] Install the packed artifact into an empty prefix and smoke-test version,
   help, non-TTY handling, init idempotency, setup, doctor, workflows, status,
   dry-run, resume errors, and unsafe run ID rejection.
@@ -36,7 +41,7 @@
 - [x] Pass focused regressions for already-aborted and mid-run cancellation,
   subprocess settlement ordering, run and worktree path validation, recovery
   containment, missing and corrupt state, and `finishRun` result preservation.
-- [x] Pass type-check, 33 automated tests across 10 files, and the production
+- [x] Pass type-check, 41 automated tests across 12 files, and the production
   build.
 - [x] Choose the DuetForge name and Apache-2.0 license.
 - [x] Build the terminal UI and scriptable CLI.

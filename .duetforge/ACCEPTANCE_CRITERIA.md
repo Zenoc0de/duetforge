@@ -3,6 +3,8 @@
 - [x] The default command opens an interactive terminal UI.
 - [x] The terminal UI presents a compact branded ASCII wordmark.
 - [x] Every TUI action has a scriptable core command or API.
+- [x] Reusable automations can be saved and run from both the CLI and TUI.
+- [x] Automation storage is validated, atomic, and compatible with old projects.
 - [x] Setup is idempotent and doctor reports actionable failures.
 - [x] Claude leads and delegates repository work to Codex through MCP.
 - [x] Interrupted work recovers from durable state with fresh agent sessions.
@@ -19,4 +21,4 @@
 - [x] A live run with the installed Claude and Codex CLIs completes.
 - [x] A failed post-write agent response recovers idempotently in a fresh run.
 - [x] The packed artifact installs and passes the scriptable CLI smoke matrix.
-- [x] The npm package dry run contains 76 reviewed release files.
+- [x] The npm package dry run contains 80 reviewed release files.

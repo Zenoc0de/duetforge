@@ -8,6 +8,7 @@
 - Durable project state and redacted logs
 - Run locking and restart recovery
 - Optional Git worktree isolation
+- Reusable project automations
 - Automated tests and CI
 
 ## 0.2 - Extensibility

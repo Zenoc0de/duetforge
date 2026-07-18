@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "automations": [
+    {
+      "id": "release-check",
+      "name": "Release Check",
+      "workflowId": "review-refactor",
+      "goal": "Perform a release-blocking review of DuetForge. Fix only high-confidence issues, run npm run check, npm audit, and npm pack --dry-run, and do not commit, push, publish, deploy, or create a pull request.",
+      "useWorktree": true,
+      "createdAt": "2026-07-18T17:39:48.000Z",
+      "updatedAt": "2026-07-18T17:39:48.000Z"
+    },
+    {
+      "id": "test-sweep",
+      "name": "Test Sweep",
+      "workflowId": "test-suite",
+      "goal": "Map the highest-risk behavior in DuetForge, add only meaningful missing regressions, prove critical tests are failure-sensitive, and run npm run check.",
+      "useWorktree": true,
+      "createdAt": "2026-07-18T17:39:48.000Z",
+      "updatedAt": "2026-07-18T17:39:48.000Z"
+    }
+  ],
+  "updatedAt": "2026-07-18T17:39:48.000Z"
+}

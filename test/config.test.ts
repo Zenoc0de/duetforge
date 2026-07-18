@@ -40,6 +40,7 @@ describe('project initialization', () => {
     const second = await initializeProject(root);
 
     expect(first.created).toContain('.duetforge/config.json');
+    expect(first.created).toContain('.duetforge/automations.json');
     expect(first.created).toContain('.duetforge/PROJECT_BRIEF.md');
     expect(second.created).toEqual([]);
     expect(second.skipped).toContain('.duetforge/config.json');

@@ -144,3 +144,32 @@
 - Colored `DUET` cyan and `FORGE` magenta while retaining the plain product
   name, version, tagline, and project path for readability.
 - Kept the wordmark 35 columns wide so it fits common narrow terminals.
+
+## 2026-07-18 - Reusable automations
+
+- Added validated, atomic `.duetforge/automations.json` storage with safe IDs,
+  explicit replacement, migration-safe missing-file behavior, and worktree
+  copying.
+- Added `automation add`, `list`, `show`, `run`, and `remove` commands plus the
+  `automate` alias and JSON output.
+- Added TUI creation through `Ctrl+S` and a Saved automations browser that runs
+  through the standard guarded workflow path.
+- Kept execution manually triggered; no unattended agent schedule is created.
+- Added project-local Release Check and Test Sweep automations for repeated
+  DuetForge maintenance.
+
+### Verification
+
+- `npm run check` passes: strict typecheck, 41 tests across 12 test files, and
+  the production build.
+- Core tests cover save, list, read, replacement, removal, old-project
+  migration, corrupt state, unsafe IDs, and blank goals.
+- Integration tests execute `automation add`, the `automate` alias,
+  `automation run` through a fake Claude child, and `automation remove`.
+- Real PTY verification covers goal entry, `Ctrl+S`, naming, immediate list
+  refresh, browsing, and the saved workflow details.
+- The actual tarball installs into an empty prefix and creates and reads
+  automations through the packaged binary.
+- Final package inspection reports 80 entries, 54,266 bytes compressed,
+  241,596 bytes unpacked, and CLI mode `0755`.
+- `npm audit --audit-level=high` reports zero vulnerabilities.

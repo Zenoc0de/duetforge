@@ -2,6 +2,8 @@ import React from 'react';
 import {render} from 'ink-testing-library';
 import {describe, expect, it} from 'vitest';
 import {
+  AutomationNameScreen,
+  AutomationsScreen,
   finishRun,
   GoalScreen,
   Header,
@@ -9,7 +11,7 @@ import {
   type MenuAction,
 } from '../src/tui/App.js';
 import {WORKFLOWS} from '../src/workflows/catalog.js';
-import type {RunRecord} from '../src/core/types.js';
+import type {Automation, RunRecord} from '../src/core/types.js';
 
 describe('terminal UI', () => {
   it('renders the product identity and project path', () => {
@@ -78,5 +80,35 @@ describe('terminal UI', () => {
     expect(completed?.status).toBe('completed');
     expect(executionErrors).toEqual([]);
     expect(refreshErrors[0]).toEqual(new Error('refresh failed'));
+  });
+
+  it('renders automation naming and saved automation screens', () => {
+    const automation: Automation = {
+      id: 'release-check',
+      name: 'Release Check',
+      workflowId: 'review-refactor',
+      goal: 'Review the release candidate',
+      useWorktree: true,
+      createdAt: '2026-07-18T00:00:00.000Z',
+      updatedAt: '2026-07-18T00:00:00.000Z',
+    };
+    const naming = render(
+      <AutomationNameScreen
+        workflow={WORKFLOWS[0]!}
+        goal="Build the first slice"
+        name="First slice"
+        useWorktree={false}
+        saving={false}
+      />,
+    );
+    const saved = render(
+      <AutomationsScreen automations={[automation]} selected={0} />,
+    );
+
+    expect(naming.lastFrame()).toContain('Save automation');
+    expect(naming.lastFrame()).toContain('First slice');
+    expect(saved.lastFrame()).toContain('Release Check');
+    expect(saved.lastFrame()).toContain('Review the release candidate');
+    expect(saved.lastFrame()).toContain('worktree');
   });
 });

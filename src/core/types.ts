@@ -34,6 +34,22 @@ export interface WorkflowDefinition {
   instructions: readonly string[];
 }
 
+export interface Automation {
+  id: string;
+  name: string;
+  workflowId: WorkflowId;
+  goal: string;
+  useWorktree: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AutomationStore {
+  schemaVersion: 1;
+  automations: Automation[];
+  updatedAt: string;
+}
+
 export type SandboxMode = 'read-only' | 'workspace-write';
 export type ApprovalPolicy = 'untrusted' | 'on-request' | 'never';
 

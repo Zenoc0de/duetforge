@@ -4,6 +4,12 @@ import process from 'node:process';
 import React from 'react';
 import {Command} from 'commander';
 import {render} from 'ink';
+import {
+  getAutomation,
+  listAutomations,
+  removeAutomation,
+  saveAutomation,
+} from './core/automations.js';
 import {initializeProject, isProjectInitialized} from './core/config.js';
 import {runDoctor} from './core/doctor.js';
 import {
@@ -173,6 +179,166 @@ program
         `${workflow.id.padEnd(16)} ${workflow.label}\n` +
           `${''.padEnd(17)}${workflow.summary}\n`,
       );
+    }
+  });
+
+const automationCommand = program
+  .command('automation')
+  .alias('automate')
+  .description('Save and run reusable project workflows');
+
+automationCommand
+  .command('list')
+  .description('List saved project automations')
+  .option('--json', 'print machine-readable output', false)
+  .action(async (options: {json: boolean}) => {
+    try {
+      const automations = await listAutomations(projectRoot(program));
+      if (options.json) {
+        printJson(automations);
+        return;
+      }
+      if (automations.length === 0) {
+        process.stdout.write('No saved automations.\n');
+        return;
+      }
+      for (const automation of automations) {
+        process.stdout.write(
+          `${automation.id.padEnd(24)} ${automation.workflowId.padEnd(16)} ${
+            automation.useWorktree ? 'worktree' : 'checkout'
+          }\n  ${automation.goal}\n`,
+        );
+      }
+    } catch (error) {
+      fail(error);
+    }
+  });
+
+automationCommand
+  .command('add')
+  .description('Save a reusable project workflow')
+  .argument('<name>', 'display name; a stable ID is generated from it')
+  .requiredOption('-w, --workflow <id>', 'workflow ID')
+  .requiredOption('-g, --goal <text>', 'concrete goal to repeat')
+  .option('--worktree', 'use a fresh isolated Git worktree', false)
+  .option('--replace', 'replace an automation with the same generated ID', false)
+  .option('--json', 'print machine-readable output', false)
+  .action(
+    async (
+      name: string,
+      options: {
+        workflow: string;
+        goal: string;
+        worktree: boolean;
+        replace: boolean;
+        json: boolean;
+      },
+    ) => {
+      try {
+        if (!isWorkflowId(options.workflow)) {
+          throw new Error(
+            `Unknown workflow "${options.workflow}". Run "duetforge workflows".`,
+          );
+        }
+        const automation = await saveAutomation(projectRoot(program), {
+          name,
+          workflowId: options.workflow,
+          goal: options.goal,
+          useWorktree: options.worktree,
+          replace: options.replace,
+        });
+        if (options.json) {
+          printJson(automation);
+        } else {
+          process.stdout.write(
+            `Saved automation ${automation.id} (${automation.name}).\n`,
+          );
+        }
+      } catch (error) {
+        fail(error);
+      }
+    },
+  );
+
+automationCommand
+  .command('show')
+  .description('Show one saved automation')
+  .argument('<id>', 'automation ID')
+  .option('--json', 'print machine-readable output', false)
+  .action(async (id: string, options: {json: boolean}) => {
+    try {
+      const automation = await getAutomation(projectRoot(program), id);
+      if (options.json) {
+        printJson(automation);
+        return;
+      }
+      process.stdout.write(
+        `Automation: ${automation.name} (${automation.id})\n` +
+          `Workflow: ${automation.workflowId}\n` +
+          `Isolation: ${
+            automation.useWorktree ? 'Git worktree' : 'current checkout'
+          }\n` +
+          `Goal: ${automation.goal}\n`,
+      );
+    } catch (error) {
+      fail(error);
+    }
+  });
+
+automationCommand
+  .command('run')
+  .description('Run a saved automation')
+  .argument('<id>', 'automation ID')
+  .option('--json', 'print the final run record as JSON', false)
+  .option('--quiet', 'hide live event output', false)
+  .action(async (id: string, options: {json: boolean; quiet: boolean}) => {
+    try {
+      const root = projectRoot(program);
+      const automation = await getAutomation(root, id);
+      const {run} = await withRunSignals((signal) =>
+        runWorkflow({
+          projectRoot: root,
+          workflowId: automation.workflowId,
+          goal: automation.goal,
+          useWorktree: automation.useWorktree,
+          signal,
+          ...(!options.json && !options.quiet
+            ? {
+                onEvent: (runEvent) => {
+                  process.stdout.write(`${formatRunEvent(runEvent)}\n`);
+                },
+              }
+            : {}),
+        }),
+      );
+      if (options.json) {
+        printJson(run);
+      } else {
+        process.stdout.write(`\n${formatRunSummary(run)}\n`);
+      }
+      if (run.status !== 'completed') {
+        process.exitCode = 1;
+      }
+    } catch (error) {
+      fail(error);
+    }
+  });
+
+automationCommand
+  .command('remove')
+  .description('Remove a saved automation')
+  .argument('<id>', 'automation ID')
+  .option('--json', 'print machine-readable output', false)
+  .action(async (id: string, options: {json: boolean}) => {
+    try {
+      const automation = await removeAutomation(projectRoot(program), id);
+      if (options.json) {
+        printJson(automation);
+      } else {
+        process.stdout.write(`Removed automation ${automation.id}.\n`);
+      }
+    } catch (error) {
+      fail(error);
     }
   });
 

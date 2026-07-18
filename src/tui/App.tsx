@@ -1,6 +1,10 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Box, Text, useApp, useInput} from 'ink';
 import {
+  listAutomations,
+  saveAutomation,
+} from '../core/automations.js';
+import {
   initializeProject,
   isProjectInitialized,
 } from '../core/config.js';
@@ -15,19 +19,29 @@ import {configureBridge} from '../core/setup.js';
 import {WORKFLOWS} from '../workflows/catalog.js';
 import {VERSION} from '../version.js';
 import type {
+  Automation,
   DoctorReport,
   RunEvent,
   RunRecord,
   WorkflowDefinition,
 } from '../core/types.js';
 
-type Screen = 'home' | 'goal' | 'running' | 'doctor' | 'runs' | 'done';
+type Screen =
+  | 'home'
+  | 'goal'
+  | 'automation-name'
+  | 'automations'
+  | 'running'
+  | 'doctor'
+  | 'runs'
+  | 'done';
 
 export type MenuAction =
   | {type: 'workflow'; workflow: WorkflowDefinition}
   | {type: 'init'; label: string}
   | {type: 'connect'; label: string}
   | {type: 'resume'; label: string; run: RunRecord}
+  | {type: 'automations'; label: string}
   | {type: 'doctor'; label: string}
   | {type: 'runs'; label: string}
   | {type: 'exit'; label: string};
@@ -230,7 +244,100 @@ export function GoalScreen({
           </Text>
         ) : null}
       </Box>
-      <Help>Enter run  Tab toggle isolation  Esc back  Ctrl+C quit</Help>
+      <Help>
+        Enter run  Ctrl+S save  Tab toggle isolation  Esc back  Ctrl+C quit
+      </Help>
+    </Box>
+  );
+}
+
+export function AutomationNameScreen({
+  workflow,
+  goal,
+  name,
+  useWorktree,
+  saving,
+  notice,
+}: {
+  workflow: WorkflowDefinition;
+  goal: string;
+  name: string;
+  useWorktree: boolean;
+  saving: boolean;
+  notice?: string;
+}): React.JSX.Element {
+  return (
+    <Box flexDirection="column">
+      <Text bold color="cyan">
+        Save automation
+      </Text>
+      <Text>
+        Workflow: {workflow.label}
+        {'  '}Isolation: {useWorktree ? 'Git worktree' : 'current checkout'}
+      </Text>
+      <Box marginTop={1}>
+        <Text dimColor>Goal: {goal}</Text>
+      </Box>
+      <Box marginTop={1}>
+        <Text bold>Name: </Text>
+        <Text>{name}</Text>
+        {saving ? <Text dimColor> saving</Text> : <Text color="cyan">_</Text>}
+      </Box>
+      {notice ? (
+        <Box marginTop={1}>
+          <Text color="yellow">{notice}</Text>
+        </Box>
+      ) : null}
+      <Help>Enter save  Esc back  Ctrl+C quit</Help>
+    </Box>
+  );
+}
+
+export function AutomationsScreen({
+  automations,
+  selected,
+  notice,
+}: {
+  automations: Automation[];
+  selected: number;
+  notice?: string;
+}): React.JSX.Element {
+  return (
+    <Box flexDirection="column">
+      <Text bold>Saved automations</Text>
+      <Box flexDirection="column" marginTop={1}>
+        {automations.length === 0 ? (
+          <Text dimColor>No saved automations.</Text>
+        ) : null}
+        {automations.map((automation, index) => (
+          <Box key={automation.id} flexDirection="column">
+            <Text
+              bold={selected === index}
+              {...(selected === index ? {color: 'cyan' as const} : {})}
+            >
+              {selected === index ? '> ' : '  '}
+              {automation.name}
+            </Text>
+            {selected === index ? (
+              <>
+                <Text dimColor>
+                  {'    '}
+                  {automation.workflowId}
+                  {'  '}
+                  {automation.useWorktree ? 'worktree' : 'checkout'}
+                </Text>
+                <Text dimColor>    {automation.goal}</Text>
+              </>
+            ) : null}
+          </Box>
+        ))}
+      </Box>
+      {notice ? (
+        <Box marginTop={1}>
+          <Text color="yellow">{notice}</Text>
+        </Box>
+      ) : null}
+      <Help>Up/Down move  Enter run  Esc return</Help>
     </Box>
   );
 }
@@ -384,6 +491,10 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
   const [doctor, setDoctor] = useState<DoctorReport>();
   const [gitInfo, setGitInfo] = useState<GitInfo>();
   const [runs, setRuns] = useState<RunRecord[]>([]);
+  const [automations, setAutomations] = useState<Automation[]>([]);
+  const [automationIndex, setAutomationIndex] = useState(0);
+  const [automationName, setAutomationName] = useState('');
+  const [automationSaving, setAutomationSaving] = useState(false);
   const [workflow, setWorkflow] = useState<WorkflowDefinition>();
   const [goal, setGoal] = useState('');
   const [recoveryFrom, setRecoveryFrom] = useState<RunRecord>();
@@ -417,6 +528,9 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
             },
           ]
         : []),
+      ...(initialized
+        ? [{type: 'automations' as const, label: 'Saved automations'}]
+        : []),
       {type: 'doctor', label: 'System doctor'},
       {type: 'runs', label: 'Recent runs'},
       {type: 'exit', label: 'Exit'},
@@ -430,6 +544,7 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
     setDoctor(await runDoctor(projectRoot));
     setGitInfo(await inspectGit(projectRoot));
     setRuns(ready ? await recentRuns(projectRoot) : []);
+    setAutomations(ready ? await listAutomations(projectRoot) : []);
   };
 
   useEffect(() => {
@@ -443,6 +558,12 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
       Math.min(current, Math.max(0, actions.length - 1)),
     );
   }, [actions.length]);
+
+  useEffect(() => {
+    setAutomationIndex((current) =>
+      Math.min(current, Math.max(0, automations.length - 1)),
+    );
+  }, [automations.length]);
 
   useEffect(() => {
     if (screen !== 'running' || !workflow) {
@@ -545,6 +666,9 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
           setScreen('doctor');
         } else if (action.type === 'runs') {
           setScreen('runs');
+        } else if (action.type === 'automations') {
+          setAutomationIndex(0);
+          setScreen('automations');
         } else if (action.type === 'init') {
           void initializeProject(projectRoot)
             .then((initResult) => {
@@ -594,6 +718,10 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
     if (screen === 'goal') {
       if (key.escape) {
         setScreen('home');
+      } else if (key.ctrl && input === 's' && goal.trim()) {
+        setAutomationName('');
+        setNotice(undefined);
+        setScreen('automation-name');
       } else if (key.tab) {
         if (gitInfo?.hasCommit) {
           setUseWorktree((current) => !current);
@@ -604,6 +732,108 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
         setGoal((current) => Array.from(current).slice(0, -1).join(''));
       } else if (input && !key.ctrl && !key.meta) {
         setGoal((current) => `${current}${input.replace(/[\r\n]/g, ' ')}`);
+      }
+      return;
+    }
+
+    if (screen === 'automation-name') {
+      if (key.escape && !automationSaving) {
+        setNotice(undefined);
+        setScreen('goal');
+      } else if (
+        key.return &&
+        automationName.trim() &&
+        workflow &&
+        !automationSaving
+      ) {
+        setAutomationSaving(true);
+        setNotice(undefined);
+        void saveAutomation(projectRoot, {
+          name: automationName,
+          workflowId: workflow.id,
+          goal,
+          useWorktree,
+        })
+          .then(
+            async (automation) => {
+              const nextAutomations = [
+                ...automations.filter(
+                  (candidate) => candidate.id !== automation.id,
+                ),
+                automation,
+              ].sort((left, right) =>
+                left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
+              );
+              setAutomations(nextAutomations);
+              setNotice(`Saved automation ${automation.id}.`);
+              setAutomationIndex(
+                nextAutomations.findIndex(
+                  (candidate) => candidate.id === automation.id,
+                ),
+              );
+              setScreen('automations');
+              try {
+                await refresh();
+              } catch (error) {
+                setNotice(
+                  `Automation saved, but refresh failed: ${errorMessage(error)}`,
+                );
+              }
+            },
+            (error: unknown) => {
+              setNotice(`Automation save failed: ${errorMessage(error)}`);
+            },
+          )
+          .finally(() => {
+            setAutomationSaving(false);
+          });
+      } else if (
+        (key.backspace || key.delete) &&
+        !automationSaving
+      ) {
+        setAutomationName((current) =>
+          Array.from(current).slice(0, -1).join(''),
+        );
+      } else if (
+        input &&
+        !key.ctrl &&
+        !key.meta &&
+        !automationSaving
+      ) {
+        setAutomationName((current) =>
+          `${current}${input.replace(/[\r\n]/g, ' ')}`,
+        );
+      }
+      return;
+    }
+
+    if (screen === 'automations') {
+      if (key.escape) {
+        setNotice(undefined);
+        setScreen('home');
+      } else if (automations.length > 0 && (key.upArrow || input === 'k')) {
+        setAutomationIndex((current) =>
+          current === 0 ? automations.length - 1 : current - 1,
+        );
+      } else if (
+        automations.length > 0 &&
+        (key.downArrow || input === 'j')
+      ) {
+        setAutomationIndex((current) => (current + 1) % automations.length);
+      } else if (key.return) {
+        const automation = automations[automationIndex];
+        const selectedWorkflow = automation
+          ? WORKFLOWS.find(
+              (candidate) => candidate.id === automation.workflowId,
+            )
+          : undefined;
+        if (automation && selectedWorkflow) {
+          setWorkflow(selectedWorkflow);
+          setGoal(automation.goal);
+          setRecoveryFrom(undefined);
+          setUseWorktree(automation.useWorktree);
+          setScreen('running');
+        }
       }
       return;
     }
@@ -640,6 +870,23 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
           goal={goal}
           useWorktree={useWorktree}
           {...(gitInfo ? {gitInfo} : {})}
+        />
+      ) : null}
+      {screen === 'automation-name' && workflow ? (
+        <AutomationNameScreen
+          workflow={workflow}
+          goal={goal}
+          name={automationName}
+          useWorktree={useWorktree}
+          saving={automationSaving}
+          {...(notice ? {notice} : {})}
+        />
+      ) : null}
+      {screen === 'automations' ? (
+        <AutomationsScreen
+          automations={automations}
+          selected={automationIndex}
+          {...(notice ? {notice} : {})}
         />
       ) : null}
       {screen === 'running' && workflow ? (
