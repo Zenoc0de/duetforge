@@ -70,3 +70,28 @@
 - `npm pack --dry-run` passes with a temporary writable npm cache: 76 entries,
   48.0 kB compressed, and 201.6 kB unpacked. Package-content intent still
   requires human review.
+
+## 2026-07-18 - Live self-hosted release verification
+
+- Ran DuetForge's `review-refactor` workflow with the installed Claude Code and
+  Codex CLIs in an isolated Git worktree.
+- Claude led an initial Codex inspection, a separate implementation session,
+  two independent adversarial review rounds, and corrections through
+  `codex-reply`.
+- Merged the reviewed lifecycle and recovery hardening onto `main`.
+- Closed Claude subprocess stdin explicitly after the live run exposed a
+  three-second empty-input warning, then added a regression whose fake child
+  fails if stdin remains open.
+- Manually reviewed all 76 package entries. They are limited to the license,
+  notice, README, package metadata, and compiled runtime files.
+- No repository was created, pushed, published, or deployed.
+
+### Verification
+
+- `npm run check` passes: strict typecheck, 30 tests across 9 test files, and
+  the production build.
+- `npm audit --audit-level=high` reports zero vulnerabilities.
+- `npm pack --dry-run --json` reports 76 entries, 47,995 bytes compressed,
+  201,485 bytes unpacked, and executable mode `0755` for `dist/cli.js`.
+- The installed-agent workflow completed with run ID
+  `2026-07-18T10-20-25-865Z-9fa04a63`.

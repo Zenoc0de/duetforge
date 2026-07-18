@@ -95,6 +95,29 @@ if (${options.waitForSignal ? 'true' : 'false'}) {
   return target;
 }
 
+async function stdinAwareClaude(root: string): Promise<string> {
+  const target = path.join(root, 'fake-claude-stdin');
+  const script = `#!/usr/bin/env node
+const timeout = setTimeout(() => {
+  console.error("stdin remained open");
+  process.exit(2);
+}, 500);
+process.stdin.resume();
+process.stdin.on("end", () => {
+  clearTimeout(timeout);
+  console.log(JSON.stringify({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "stdin closed"
+  }));
+});
+`;
+  await writeFile(target, script, 'utf8');
+  await chmod(target, 0o755);
+  return target;
+}
+
 describe('workflow runner', () => {
   it('streams, persists, and completes a Claude workflow', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-runner-'));
@@ -146,6 +169,23 @@ describe('workflow runner', () => {
 
     expect(run.status).toBe('failed');
     expect(run.summary).toBe('Fake workflow failed.');
+  });
+
+  it('closes Claude stdin so print mode cannot wait for piped input', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-stdin-'));
+    roots.push(root);
+    await initializeProject(root);
+    const claudePath = await stdinAwareClaude(root);
+
+    const {run} = await runWorkflow({
+      projectRoot: root,
+      workflowId: 'bug-fix',
+      goal: 'Close the child input stream',
+      claudePath,
+    });
+
+    expect(run.status).toBe('completed');
+    expect(run.summary).toBe('stdin closed');
   });
 
   it('does not spawn Claude when the signal is already aborted', async () => {

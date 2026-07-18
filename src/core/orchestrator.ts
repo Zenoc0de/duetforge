@@ -266,6 +266,7 @@ export async function runWorkflow(
         {
           cwd: run.executionRoot ?? run.projectRoot,
           reject: false,
+          stdin: 'ignore',
           stdout: 'pipe',
           stderr: 'pipe',
           forceKillAfterDelay: 5_000,
