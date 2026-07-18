@@ -95,3 +95,45 @@
   201,485 bytes unpacked, and executable mode `0755` for `dist/cli.js`.
 - The installed-agent workflow completed with run ID
   `2026-07-18T10-20-25-865Z-9fa04a63`.
+
+## 2026-07-18 - Independent packaged-product QA
+
+- Packed version `0.1.0` and installed the tarball into an empty temporary npm
+  prefix, avoiding the repository and global development link.
+- Verified version, help, non-TTY behavior, initialization and repeated
+  initialization, setup idempotency, doctor, all five workflow definitions,
+  status, dry-run output, missing recovery, unknown workflows, and unsafe run
+  ID rejection.
+- Found that a whitespace-only goal was accepted by `--dry-run` even though a
+  live run rejected it. Moved validation into shared workflow preparation and
+  added a focused regression.
+- Added process-level `SIGINT` and `SIGTERM` tests. Both launch the actual CLI,
+  wait for a child Claude process, deliver the OS signal, and verify that the
+  child observes the lock before exit, the lock is then removed, and the run
+  record is cancelled.
+- Exercised the packed TUI in real PTYs: readiness refresh, menu navigation,
+  goal editing, back navigation, doctor rendering, exit, and cancellation of
+  an installed-Claude session.
+- Confirmed no post-fix run log contains the former empty-stdin warning.
+
+### Live recovery verification
+
+- A packed-install run `2026-07-18T13-31-52-143Z-cb605953` completed its
+  requested write but lost the final Claude API response and was correctly
+  recorded as failed.
+- `duetforge resume` created fresh run
+  `2026-07-18T14-37-27-688Z-b4abc790`. Claude and separate Codex sessions
+  detected the existing write, preserved it exactly once, independently
+  verified it, and completed the recovery.
+- The first run also exposed a long silent Codex MCP call before Claude
+  recovered with a smaller probe. Better timeout progress remains an open task.
+
+### Verification
+
+- `npm run check` passes: strict typecheck, 33 tests across 10 test files, and
+  the production build.
+- Final package dry run reports 76 entries, 48,008 bytes compressed, 201,497
+  bytes unpacked, and CLI mode `0755`.
+- The recovered marker occurs exactly once and no run lock remains.
+- No repository, commit, push, publication, deployment, or unrelated external
+  action was performed by the temporary fixture runs.

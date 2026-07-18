@@ -13,7 +13,7 @@ import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {afterEach, describe, expect, it} from 'vitest';
 import {initializeProject, loadProjectState} from '../src/core/config.js';
-import {runWorkflow} from '../src/core/orchestrator.js';
+import {prepareWorkflow, runWorkflow} from '../src/core/orchestrator.js';
 import {resolveProjectPaths} from '../src/core/paths.js';
 import {createRunRecord} from '../src/core/state.js';
 import type {RunEvent} from '../src/core/types.js';
@@ -119,6 +119,20 @@ process.stdin.on("end", () => {
 }
 
 describe('workflow runner', () => {
+  it('rejects a blank goal during shared workflow preparation', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-goal-'));
+    roots.push(root);
+    await initializeProject(root);
+
+    await expect(
+      prepareWorkflow({
+        projectRoot: root,
+        workflowId: 'bug-fix',
+        goal: '   ',
+      }),
+    ).rejects.toThrow('A non-empty goal is required.');
+  });
+
   it('streams, persists, and completes a Claude workflow', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-runner-'));
     roots.push(root);

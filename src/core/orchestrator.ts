@@ -50,6 +50,11 @@ export async function prepareWorkflow(
     'projectRoot' | 'workflowId' | 'goal' | 'recoveryFrom'
   >,
 ): Promise<PreparedWorkflow> {
+  const goal = options.goal.trim();
+  if (!goal) {
+    throw new Error('A non-empty goal is required.');
+  }
+
   if (!(await isProjectInitialized(options.projectRoot))) {
     throw new Error(
       'This project is not initialized. Run "duetforge init" first.',
@@ -61,7 +66,7 @@ export async function prepareWorkflow(
   const run = createRunRecord(
     options.projectRoot,
     options.workflowId,
-    options.goal.trim(),
+    goal,
   );
   const promptOptions = {
     workflow,
@@ -150,10 +155,6 @@ async function validateRecoveryRoots(
 export async function runWorkflow(
   options: RunWorkflowOptions,
 ): Promise<RunWorkflowResult> {
-  if (!options.goal.trim()) {
-    throw new Error('A non-empty goal is required.');
-  }
-
   let aborted = options.signal?.aborted ?? false;
   let terminateSubprocess: (() => void) | undefined;
   let subprocessSettlement: Promise<void> | undefined;
