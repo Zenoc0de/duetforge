@@ -1,6 +1,7 @@
 # Acceptance Criteria
 
 - [x] The default command opens an interactive terminal UI.
+- [x] The terminal UI presents a compact branded ASCII wordmark.
 - [x] Every TUI action has a scriptable core command or API.
 - [x] Setup is idempotent and doctor reports actionable failures.
 - [x] Claude leads and delegates repository work to Codex through MCP.

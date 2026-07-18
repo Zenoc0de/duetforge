@@ -37,6 +37,16 @@ interface AppProps {
 }
 
 const SPINNER_FRAMES = ['-', '\\', '|', '/'] as const;
+const DUET_LOGO = [
+  'DD  U U EEE TTT',
+  'D D U U EE   T ',
+  'DD   U  EEE  T ',
+] as const;
+const FORGE_LOGO = [
+  'FFF  O  RR   GG EEE',
+  'FF  O O R R G   EE ',
+  'F    O  R R  GG EEE',
+] as const;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -65,13 +75,32 @@ export async function finishRun(
   }
 }
 
+export function Logo(): React.JSX.Element {
+  return (
+    <Box flexDirection="column">
+      {DUET_LOGO.map((line, index) => (
+        <Box key={`${index}-${line}`}>
+          <Text bold color="cyan">
+            {line}
+          </Text>
+          <Text> </Text>
+          <Text bold color="magenta">
+            {FORGE_LOGO[index]}
+          </Text>
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
 export function Header({projectRoot}: AppProps): React.JSX.Element {
   return (
     <Box flexDirection="column" marginBottom={1}>
-      <Text bold color="cyan">
-        DUETFORGE <Text dimColor>v{VERSION}</Text>
+      <Logo />
+      <Text>
+        <Text bold>DUETFORGE</Text> <Text dimColor>v{VERSION} | </Text>
+        Two agents. One build.
       </Text>
-      <Text>Two agents. One build.</Text>
       <Text dimColor>Project: {projectRoot}</Text>
     </Box>
   );

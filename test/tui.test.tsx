@@ -14,6 +14,8 @@ import type {RunRecord} from '../src/core/types.js';
 describe('terminal UI', () => {
   it('renders the product identity and project path', () => {
     const view = render(<Header projectRoot="/tmp/example" />);
+    expect(view.lastFrame()).toContain('DD  U U EEE TTT');
+    expect(view.lastFrame()).toContain('FFF  O  RR   GG EEE');
     expect(view.lastFrame()).toContain('DUETFORGE');
     expect(view.lastFrame()).toContain('Two agents. One build.');
     expect(view.lastFrame()).toContain('/tmp/example');

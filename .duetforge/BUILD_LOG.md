@@ -137,3 +137,10 @@
 - The recovered marker occurs exactly once and no run lock remains.
 - No repository, commit, push, publication, deployment, or unrelated external
   action was performed by the temporary fixture runs.
+
+## 2026-07-18 - Terminal logo
+
+- Added a compact three-row ASCII wordmark to the TUI header.
+- Colored `DUET` cyan and `FORGE` magenta while retaining the plain product
+  name, version, tagline, and project path for readability.
+- Kept the wordmark 35 columns wide so it fits common narrow terminals.
