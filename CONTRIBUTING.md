@@ -21,7 +21,9 @@ and add tests proportional to behavioral risk.
 5. Call out security, compatibility, and migration considerations.
 
 Do not include provider credentials, private repository content, generated run
-logs, or local `.duetforge/runs` data.
+logs, local `.duetforge/runs` data, or
+`.duetforge/automations.json`. Share only reviewed automation templates through
+`.duetforge/automations.example.json`.
 
 ## Design Principles
 

@@ -57,7 +57,11 @@ REQUIRED OPERATING MODEL
 6. Use mcp__codex__codex-reply with the implementation threadId for test
    failures, corrections, and focused review follow-ups. Keep all continuation
    calls inside this active Claude process.
-7. Review the final result yourself. Do not claim success when required checks
+7. Give every additional Codex session used only for review or verification
+   cwd "${executionRoot}", sandbox "read-only", and approval-policy
+   "${config.defaults.approvalPolicy}". Never give a reviewer workspace-write
+   access.
+8. Review the final result yourself. Do not claim success when required checks
    failed or were not run.
 
 WORKFLOW OUTCOME

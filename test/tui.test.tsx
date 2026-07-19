@@ -8,16 +8,24 @@ import {
   GoalScreen,
   Header,
   HomeScreen,
+  RunningScreen,
   type MenuAction,
 } from '../src/tui/App.js';
 import {WORKFLOWS} from '../src/workflows/catalog.js';
-import type {Automation, RunRecord} from '../src/core/types.js';
+import type {
+  Automation,
+  RunEvent,
+  RunRecord,
+} from '../src/core/types.js';
 
 describe('terminal UI', () => {
   it('renders the product identity and project path', () => {
     const view = render(<Header projectRoot="/tmp/example" />);
-    expect(view.lastFrame()).toContain('DD  U U EEE TTT');
-    expect(view.lastFrame()).toContain('FFF  O  RR   GG EEE');
+    expect(view.lastFrame()).toContain('DDDD   U   U  EEEEE  TTTTT');
+    expect(view.lastFrame()).toContain('FFFFF   OOO   RRRR    GGG   EEEEE');
+    expect(view.lastFrame()).toContain('TTTTT   FFFFF');
+    expect(view.lastFrame()).toContain('DDDD    UUU   EEEEE    T');
+    expect(view.lastFrame()).toContain('F       OOO   R  RR   GGG   EEEEE');
     expect(view.lastFrame()).toContain('DUETFORGE');
     expect(view.lastFrame()).toContain('Two agents. One build.');
     expect(view.lastFrame()).toContain('/tmp/example');
@@ -110,5 +118,65 @@ describe('terminal UI', () => {
     expect(saved.lastFrame()).toContain('Release Check');
     expect(saved.lastFrame()).toContain('Review the release candidate');
     expect(saved.lastFrame()).toContain('worktree');
+  });
+
+  it('renders the live agent conversation and activity views', () => {
+    const events: RunEvent[] = [
+      {
+        timestamp: '2026-07-18T00:00:00.000Z',
+        kind: 'tool',
+        message: 'New Codex session',
+      },
+      {
+        timestamp: '2026-07-18T00:00:01.000Z',
+        kind: 'conversation',
+        message: 'Inspection / review',
+        detail: 'Inspect the repository and identify risks.',
+        speaker: 'claude',
+        recipient: 'codex',
+      },
+      {
+        timestamp: '2026-07-18T00:00:02.000Z',
+        kind: 'conversation',
+        message: 'Inspection / review response',
+        detail: 'The repository is healthy.',
+        speaker: 'codex',
+        recipient: 'claude',
+      },
+    ];
+    const conversation = render(
+      <RunningScreen
+        workflow={WORKFLOWS[0]!}
+        events={events}
+        spinner="|"
+        view="conversation"
+        conversationOffset={0}
+      />,
+    );
+    const previousTurn = render(
+      <RunningScreen
+        workflow={WORKFLOWS[0]!}
+        events={events}
+        spinner="|"
+        view="conversation"
+        conversationOffset={1}
+      />,
+    );
+    const activity = render(
+      <RunningScreen
+        workflow={WORKFLOWS[0]!}
+        events={events}
+        spinner="|"
+        view="activity"
+        conversationOffset={0}
+      />,
+    );
+
+    expect(conversation.lastFrame()).toContain('CODEX -> CLAUDE');
+    expect(conversation.lastFrame()).toContain('The repository is healthy.');
+    expect(previousTurn.lastFrame()).toContain('CLAUDE -> CODEX');
+    expect(previousTurn.lastFrame()).toContain('identify risks');
+    expect(activity.lastFrame()).toContain('New Codex session');
+    expect(activity.lastFrame()).not.toContain('The repository is healthy.');
   });
 });

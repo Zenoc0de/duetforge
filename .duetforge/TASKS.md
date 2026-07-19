@@ -2,7 +2,6 @@
 
 ## Ready
 
-- [ ] Record the chosen GitHub owner and repository URL before publication.
 - [ ] Test abort timing during preparation, lock acquisition, and executable
   discovery.
 - [ ] Render `App` in a TUI regression test for post-run refresh failure.
@@ -11,15 +10,24 @@
 - [ ] Test non-`ENOENT` project-state I/O failures such as `EACCES`.
 - [ ] Decide and test whether nested run-record objects must reject unknown
   fields recursively.
-- [ ] Investigate long silent Codex MCP calls and surface timeout progress more
-  clearly in the TUI.
 
 ## In Progress
 
 ## Done
 
-- [x] Add project-local reusable automations with create, list, inspect, run,
-  replace, and remove operations.
+- [x] Record `Zenoc0de/duetforge` as the public repository and update source
+  installation and package metadata.
+- [x] Keep saved automation goals private by default and publish only
+  sanitized automation examples.
+- [x] Replace the compact terminal mark with a readable five-row ASCII
+  wordmark that remains clear without color.
+- [x] Capture paired Claude-to-Codex prompts and Codex-to-Claude responses as
+  typed, redacted run events.
+- [x] Add a live TUI conversation browser, activity toggle, and durable
+  `conversation` / `transcript` command.
+- [x] Keep unrelated tool calls out of the direct agent transcript.
+- [x] Add private project-local reusable automations with create, list,
+  inspect, run, replace, and remove operations.
 - [x] Add TUI flows to save prepared goals and launch saved automations.
 - [x] Copy automation state into isolated worktrees and preserve normal run
   locking, logging, cancellation, and recovery behavior.
@@ -41,8 +49,10 @@
 - [x] Pass focused regressions for already-aborted and mid-run cancellation,
   subprocess settlement ordering, run and worktree path validation, recovery
   containment, missing and corrupt state, and `finishRun` result preservation.
-- [x] Pass type-check, 41 automated tests across 12 files, and the production
+- [x] Pass type-check, 44 automated tests across 12 files, and the production
   build.
+- [x] Bound silent MCP tool calls to 10 minutes by default, preserve explicit
+  Claude timeout overrides, and emit one-minute waiting notices.
 - [x] Choose the DuetForge name and Apache-2.0 license.
 - [x] Build the terminal UI and scriptable CLI.
 - [x] Add setup, doctor, init, run, resume, status, logs, and worktree commands.

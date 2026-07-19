@@ -9,6 +9,10 @@ import type {
 
 const COMMAND_TIMEOUT_MS = 15_000;
 
+interface DoctorOptions {
+  signal?: AbortSignal;
+}
+
 function summarizeStatus(checks: DoctorCheck[]): CheckStatus {
   if (checks.some((check) => check.status === 'fail')) {
     return 'fail';
@@ -26,6 +30,7 @@ async function versionCheck(
   label: string,
   executableName: string,
   remedy: string,
+  signal?: AbortSignal,
 ): Promise<{check: DoctorCheck; executable?: string}> {
   const executable = await findExecutable(executableName);
   if (!executable) {
@@ -44,7 +49,9 @@ async function versionCheck(
     const result = await execa(executable, ['--version'], {
       timeout: COMMAND_TIMEOUT_MS,
       reject: false,
+      ...(signal ? {cancelSignal: signal} : {}),
     });
+    signal?.throwIfAborted();
     const detail = (result.stdout || result.stderr).trim();
 
     return {
@@ -58,6 +65,7 @@ async function versionCheck(
       },
     };
   } catch (error) {
+    signal?.throwIfAborted();
     return {
       executable,
       check: {
@@ -71,7 +79,10 @@ async function versionCheck(
   }
 }
 
-export async function runDoctor(projectRoot: string): Promise<DoctorReport> {
+export async function runDoctor(
+  projectRoot: string,
+  options: DoctorOptions = {},
+): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
   const nodeMajor = Number.parseInt(process.versions.node.split('.')[0] ?? '0', 10);
   checks.push({
@@ -90,18 +101,21 @@ export async function runDoctor(projectRoot: string): Promise<DoctorReport> {
       'Git',
       'git',
       'Install Git and ensure it is available on PATH.',
+      options.signal,
     ),
     versionCheck(
       'claude',
       'Claude Code',
       'claude',
       'Install Claude Code and complete its sign-in flow.',
+      options.signal,
     ),
     versionCheck(
       'codex',
       'Codex CLI',
       'codex',
       'Install Codex CLI or the ChatGPT desktop app.',
+      options.signal,
     ),
   ]);
   checks.push(git.check, claude.check, codex.check);
@@ -111,8 +125,15 @@ export async function runDoctor(projectRoot: string): Promise<DoctorReport> {
       const result = await execa(
         claude.executable,
         ['mcp', 'get', 'codex'],
-        {timeout: COMMAND_TIMEOUT_MS, reject: false},
+        {
+          timeout: COMMAND_TIMEOUT_MS,
+          reject: false,
+          ...(options.signal
+            ? {cancelSignal: options.signal}
+            : {}),
+        },
       );
+      options.signal?.throwIfAborted();
       const output = `${result.stdout}\n${result.stderr}`.trim();
       const connected =
         result.exitCode === 0 && /\bconnected\b/i.test(output);
@@ -132,6 +153,7 @@ export async function runDoctor(projectRoot: string): Promise<DoctorReport> {
             }),
       });
     } catch (error) {
+      options.signal?.throwIfAborted();
       checks.push({
         id: 'mcp',
         label: 'Claude to Codex MCP',

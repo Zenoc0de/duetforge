@@ -23,7 +23,8 @@ repository, and does not collect telemetry.
 - Focused workflows for applications, web apps, tests, bug fixes, and
   review/refactoring.
 - Durable briefs, tasks, acceptance criteria, build logs, and run records.
-- Secret-redacted event logs and one-run-at-a-time project locking.
+- Live, secret-redacted Claude and Codex conversation transcripts.
+- Durable event logs and one-run-at-a-time project locking.
 - Crash recovery that starts fresh agent sessions from durable state.
 - Optional Git worktree isolation on a dedicated branch.
 - Named automations for safely repeating project workflows.
@@ -44,7 +45,7 @@ copy, or store API keys.
 Until the first npm publication:
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/Zenoc0de/duetforge.git
 cd duetforge
 npm install
 npm run build
@@ -82,6 +83,10 @@ duetforge
 Choose a workflow, enter a concrete goal, and press `Tab` if you want the run
 isolated in a Git worktree.
 
+During a run, the TUI follows the latest direct Claude and Codex turn. Use
+`Up` / `Down` to browse earlier turns and `Tab` to switch between the
+conversation and the operational activity feed.
+
 ## Scripted Use
 
 List the built-in workflows:
@@ -110,8 +115,14 @@ Inspect state and logs:
 ```bash
 duetforge status
 duetforge logs
+duetforge conversation
 duetforge worktree list
 ```
+
+`duetforge conversation [run-id]` prints the saved direct transcript and
+defaults to the latest run. Scripted `run`, `resume`, and `automation run`
+commands also print new conversation turns as they arrive unless `--quiet` or
+`--json` is used.
 
 Recover the latest interrupted run:
 
@@ -122,6 +133,11 @@ duetforge resume
 Recovery intentionally starts a new Claude process and new Codex sessions.
 Durable `.duetforge` files provide continuity; old MCP thread IDs are never
 reused after the server process ends.
+
+DuetForge defaults Claude Code's global MCP tool idle timeout to 10 minutes and
+records one-minute silence notices in the activity log. Set
+`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` before launching DuetForge to override the
+limit; `0` disables it. A per-server Claude MCP timeout takes precedence.
 
 ## Reusable Automations
 
@@ -161,6 +177,7 @@ details.
 | `duetforge resume` | Recover the latest incomplete run |
 | `duetforge status` | Show initialization and recent runs |
 | `duetforge logs [run-id]` | Read a redacted run event log |
+| `duetforge conversation [run-id]` | Read the direct Claude and Codex transcript |
 | `duetforge worktree list` | List project Git worktrees |
 | `duetforge worktree remove <run-id>` | Remove a clean managed worktree |
 
@@ -174,28 +191,36 @@ options.
 ```text
 .duetforge/
 ├── config.json
-├── automations.json
+├── automations.json          # private, ignored by Git
+├── automations.example.json  # sanitized, shareable examples
 ├── PROJECT_BRIEF.md
 ├── TASKS.md
 ├── ACCEPTANCE_CRITERIA.md
 ├── BUILD_LOG.md
-└── runs/                 # ignored by Git
+├── state.json                # ignored by Git
+└── runs/                     # ignored by Git
 ```
 
-The Markdown files are designed to be reviewed and committed. Runtime logs,
-locks, and temporary data stay untracked.
+The Markdown files and sanitized automation examples are designed to be
+reviewed and committed. Saved automation goals, runtime logs, locks, and
+temporary data stay untracked.
 
 ## Safety Defaults
 
 - Inspection begins in a read-only Codex session.
 - Implementation uses a separate workspace-write Codex session.
+- Additional Codex reviewer and verifier sessions must return to read-only.
 - Codex continuation calls stay inside one active Claude process.
+- Silent MCP tool calls have a 10-minute default idle limit and emit one-minute
+  waiting notices.
 - Provider escalation is disabled by the default `never` approval policy.
 - Concurrent DuetForge runs in the same project are blocked.
 - Existing uncommitted changes must be preserved.
 - Publishing, deployment, pushing, committing, and pull-request creation are
   excluded unless the user explicitly includes them in the goal.
 - Common API keys, tokens, and password fields are redacted from event logs.
+- Conversation turns are bounded before persistence and remain local under
+  `.duetforge/runs`.
 - Managed worktree cleanup refuses to remove a dirty worktree.
 
 See [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) for boundaries and known

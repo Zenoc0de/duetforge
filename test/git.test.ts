@@ -75,6 +75,41 @@ describe('Git isolation', () => {
           'utf8',
         ),
       ).toContain('"id": "fixture-review"');
+      expect(
+        await readFile(
+          path.join(
+            worktree.projectPath,
+            '.duetforge',
+            'automations.example.json',
+          ),
+          'utf8',
+        ),
+      ).toContain('"automations": []');
+
+      const privateAutomationIgnore = await execa(
+        'git',
+        [
+          '-C',
+          worktree.projectPath,
+          'check-ignore',
+          '-q',
+          '.duetforge/automations.json',
+        ],
+        {reject: false},
+      );
+      const exampleIgnore = await execa(
+        'git',
+        [
+          '-C',
+          worktree.projectPath,
+          'check-ignore',
+          '-q',
+          '.duetforge/automations.example.json',
+        ],
+        {reject: false},
+      );
+      expect(privateAutomationIgnore.exitCode).toBe(0);
+      expect(exampleIgnore.exitCode).toBe(1);
     } finally {
       if (worktreePath) {
         await execa(

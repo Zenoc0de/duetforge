@@ -36,6 +36,8 @@ type Screen =
   | 'runs'
   | 'done';
 
+export type RunView = 'conversation' | 'activity';
+
 export type MenuAction =
   | {type: 'workflow'; workflow: WorkflowDefinition}
   | {type: 'init'; label: string}
@@ -52,14 +54,18 @@ interface AppProps {
 
 const SPINNER_FRAMES = ['-', '\\', '|', '/'] as const;
 const DUET_LOGO = [
-  'DD  U U EEE TTT',
-  'D D U U EE   T ',
-  'DD   U  EEE  T ',
+  'DDDD   U   U  EEEEE  TTTTT',
+  'D   D  U   U  E        T  ',
+  'D   D  U   U  EEEE     T  ',
+  'D   D  U   U  E        T  ',
+  'DDDD    UUU   EEEEE    T  ',
 ] as const;
 const FORGE_LOGO = [
-  'FFF  O  RR   GG EEE',
-  'FF  O O R R G   EE ',
-  'F    O  R R  GG EEE',
+  'FFFFF   OOO   RRRR    GGG   EEEEE',
+  'F      O   O  R   R  G      E    ',
+  'FFFF   O   O  RRRR   G GGG  EEEE ',
+  'F      O   O  R R    G   G  E    ',
+  'F       OOO   R  RR   GGG   EEEEE',
 ] as const;
 
 function errorMessage(error: unknown): string {
@@ -97,7 +103,7 @@ export function Logo(): React.JSX.Element {
           <Text bold color="cyan">
             {line}
           </Text>
-          <Text> </Text>
+          <Text>   </Text>
           <Text bold color="magenta">
             {FORGE_LOGO[index]}
           </Text>
@@ -342,42 +348,123 @@ export function AutomationsScreen({
   );
 }
 
-function RunningScreen({
+function liveTurnText(value: string): string {
+  const maximum = 1_200;
+  return value.length <= maximum
+    ? value
+    : `${value.slice(0, maximum - 48)}\n\n[live view truncated; saved transcript has more]`;
+}
+
+export function RunningScreen({
   workflow,
   events,
   spinner,
+  view,
+  conversationOffset,
 }: {
   workflow: WorkflowDefinition;
   events: RunEvent[];
   spinner: string;
+  view: RunView;
+  conversationOffset: number;
 }): React.JSX.Element {
+  const conversation = events.filter(
+    (runEvent) => runEvent.kind === 'conversation',
+  );
+  const activity = events.filter(
+    (runEvent) => runEvent.kind !== 'conversation',
+  );
+  const boundedConversationOffset = Math.min(
+    Math.max(0, conversation.length - 1),
+    conversationOffset,
+  );
+  const selectedTurn =
+    conversation[
+      Math.max(0, conversation.length - 1 - boundedConversationOffset)
+    ];
+  const selectedNumber = selectedTurn
+    ? conversation.indexOf(selectedTurn) + 1
+    : 0;
+  const latestActivity = activity.at(-1);
+
   return (
     <Box flexDirection="column">
       <Text bold color="cyan">
         {spinner} Running {workflow.label}
       </Text>
-      <Text dimColor>Claude leads; Codex inspects, implements, and tests.</Text>
-      <Box flexDirection="column" marginTop={1}>
-        {events.slice(-10).map((runEvent, index) => (
-          <Box key={`${runEvent.timestamp}-${index}`} flexDirection="column">
-            <Text
-              {...(runEvent.kind === 'error'
-                ? {color: 'red' as const}
-                : runEvent.kind === 'warning'
-                  ? {color: 'yellow' as const}
-                  : runEvent.kind === 'tool'
-                    ? {color: 'magenta' as const}
-                    : {})}
-            >
-              {runEvent.kind.padEnd(7)} {runEvent.message}
-            </Text>
-            {runEvent.detail ? (
-              <Text dimColor>        {runEvent.detail}</Text>
-            ) : null}
-          </Box>
-        ))}
-      </Box>
-      <Help>Ctrl+C cancel safely</Help>
+      <Text dimColor>
+        {view === 'conversation'
+          ? 'Live Claude and Codex conversation'
+          : 'Workflow activity'}
+      </Text>
+      {view === 'conversation' ? (
+        <Box flexDirection="column" marginTop={1}>
+          {selectedTurn ? (
+            <>
+              <Text bold>
+                Turn {selectedNumber}/{conversation.length}
+                {'  '}
+                <Text
+                  color={
+                    selectedTurn.speaker === 'claude' ? 'cyan' : 'magenta'
+                  }
+                >
+                  {selectedTurn.speaker?.toUpperCase()} -&gt;{' '}
+                  {selectedTurn.recipient?.toUpperCase()}
+                </Text>
+                {'  '}
+                <Text dimColor>{selectedTurn.message}</Text>
+              </Text>
+              <Box marginTop={1}>
+                <Text>
+                  {liveTurnText(selectedTurn.detail ?? '(empty response)')}
+                </Text>
+              </Box>
+            </>
+          ) : (
+            <Text dimColor>Waiting for Claude to contact Codex...</Text>
+          )}
+          {latestActivity ? (
+            <Box marginTop={1}>
+              <Text dimColor>
+                Activity: {latestActivity.message}
+              </Text>
+            </Box>
+          ) : null}
+        </Box>
+      ) : (
+        <Box flexDirection="column" marginTop={1}>
+          {activity.slice(-10).map((runEvent, index) => (
+            <Box key={`${runEvent.timestamp}-${index}`} flexDirection="column">
+              <Text
+                {...(runEvent.kind === 'error'
+                  ? {color: 'red' as const}
+                  : runEvent.kind === 'warning'
+                    ? {color: 'yellow' as const}
+                    : runEvent.kind === 'tool'
+                      ? {color: 'magenta' as const}
+                      : {})}
+              >
+                {runEvent.kind.padEnd(7)} {runEvent.message}
+              </Text>
+              {runEvent.detail ? (
+                <Text dimColor>        {runEvent.detail}</Text>
+              ) : null}
+            </Box>
+          ))}
+        </Box>
+      )}
+      <Help>
+        {view === 'conversation' ? (
+          <>
+            Up/Down browse turns  Tab activity  Ctrl+C cancel safely
+          </>
+        ) : (
+          <>
+            Tab conversation  Ctrl+C cancel safely
+          </>
+        )}
+      </Help>
     </Box>
   );
 }
@@ -503,7 +590,10 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
   const [notice, setNotice] = useState<string>();
   const [spinnerIndex, setSpinnerIndex] = useState(0);
   const [useWorktree, setUseWorktree] = useState(false);
+  const [runView, setRunView] = useState<RunView>('conversation');
+  const [conversationOffset, setConversationOffset] = useState(0);
   const abortController = useRef<AbortController | undefined>(undefined);
+  const refreshController = useRef<AbortController | undefined>(undefined);
 
   const actions = useMemo<MenuAction[]>(
     () => [
@@ -539,18 +629,50 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
   );
 
   const refresh = async (): Promise<void> => {
-    const ready = await isProjectInitialized(projectRoot);
-    setInitialized(ready);
-    setDoctor(await runDoctor(projectRoot));
-    setGitInfo(await inspectGit(projectRoot));
-    setRuns(ready ? await recentRuns(projectRoot) : []);
-    setAutomations(ready ? await listAutomations(projectRoot) : []);
+    refreshController.current?.abort();
+    const controller = new AbortController();
+    refreshController.current = controller;
+
+    try {
+      const ready = await isProjectInitialized(projectRoot);
+      const [nextGitInfo, nextRuns, nextAutomations] = await Promise.all([
+        inspectGit(projectRoot),
+        ready ? recentRuns(projectRoot) : Promise.resolve([]),
+        ready ? listAutomations(projectRoot) : Promise.resolve([]),
+      ]);
+      if (controller.signal.aborted) {
+        return;
+      }
+
+      setInitialized(ready);
+      setGitInfo(nextGitInfo);
+      setRuns(nextRuns);
+      setAutomations(nextAutomations);
+
+      const nextDoctor = await runDoctor(projectRoot, {
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) {
+        setDoctor(nextDoctor);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        throw error;
+      }
+    } finally {
+      if (refreshController.current === controller) {
+        refreshController.current = undefined;
+      }
+    }
   };
 
   useEffect(() => {
     void refresh().catch((error: unknown) => {
       setNotice(`Refresh failed: ${errorMessage(error)}`);
     });
+    return () => {
+      refreshController.current?.abort();
+    };
   }, [projectRoot]);
 
   useEffect(() => {
@@ -575,6 +697,8 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
     setEvents([]);
     setResult(undefined);
     setNotice(undefined);
+    setRunView('conversation');
+    setConversationOffset(0);
 
     const execution = runWorkflow({
       projectRoot,
@@ -584,7 +708,12 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
       ...(recoveryFrom ? {recoveryFrom} : {}),
       signal: controller.signal,
       onEvent: (runEvent) => {
-        setEvents((current) => [...current, runEvent].slice(-50));
+        setEvents((current) => [...current, runEvent].slice(-100));
+        if (runEvent.kind === 'conversation') {
+          setConversationOffset((current) =>
+            current === 0 ? 0 : current + 1,
+          );
+        }
       },
     });
     void finishRun(
@@ -642,6 +771,30 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
         abortController.current?.abort();
       } else {
         exit();
+      }
+      return;
+    }
+
+    if (screen === 'running') {
+      const conversationCount = events.filter(
+        (runEvent) => runEvent.kind === 'conversation',
+      ).length;
+      if (key.tab) {
+        setRunView((current) =>
+          current === 'conversation' ? 'activity' : 'conversation',
+        );
+      } else if (
+        runView === 'conversation' &&
+        (key.upArrow || input === 'k')
+      ) {
+        setConversationOffset((current) =>
+          Math.min(Math.max(0, conversationCount - 1), current + 1),
+        );
+      } else if (
+        runView === 'conversation' &&
+        (key.downArrow || input === 'j')
+      ) {
+        setConversationOffset((current) => Math.max(0, current - 1));
       }
       return;
     }
@@ -894,6 +1047,8 @@ export function App({projectRoot}: AppProps): React.JSX.Element {
           workflow={workflow}
           events={events}
           spinner={SPINNER_FRAMES[spinnerIndex] ?? '-'}
+          view={runView}
+          conversationOffset={conversationOffset}
         />
       ) : null}
       {screen === 'doctor' ? <DoctorScreen report={doctor} /> : null}

@@ -2,6 +2,14 @@
   "name": "duetforge",
   "version": "0.1.0",
   "description": "A terminal-first orchestrator for collaborative coding agents.",
+  "homepage": "https://github.com/Zenoc0de/duetforge#readme",
+  "bugs": {
+    "url": "https://github.com/Zenoc0de/duetforge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Zenoc0de/duetforge.git"
+  },
   "type": "module",
   "bin": {
     "duetforge": "dist/cli.js"

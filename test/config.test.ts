@@ -41,6 +41,9 @@ describe('project initialization', () => {
 
     expect(first.created).toContain('.duetforge/config.json');
     expect(first.created).toContain('.duetforge/automations.json');
+    expect(first.created).toContain(
+      '.duetforge/automations.example.json',
+    );
     expect(first.created).toContain('.duetforge/PROJECT_BRIEF.md');
     expect(second.created).toEqual([]);
     expect(second.skipped).toContain('.duetforge/config.json');
@@ -56,7 +59,7 @@ describe('project initialization', () => {
     expect(state.recentRunIds).toEqual([]);
   });
 
-  it('keeps runtime logs out of version control', async () => {
+  it('keeps private state out of version control', async () => {
     const root = await temporaryProject();
     await initializeProject(root);
 
@@ -66,6 +69,20 @@ describe('project initialization', () => {
     );
     expect(ignore).toContain('runs/');
     expect(ignore).toContain('run.lock');
+    expect(ignore).toContain('state.json');
+    expect(ignore).toContain('automations.json');
+
+    const examples = JSON.parse(
+      await readFile(
+        path.join(
+          root,
+          '.duetforge',
+          'automations.example.json',
+        ),
+        'utf8',
+      ),
+    ) as {automations: unknown[]};
+    expect(examples.automations).toEqual([]);
   });
 
   it('treats an absent runtime state file as empty recoverable state', async () => {

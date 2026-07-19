@@ -173,3 +173,103 @@
 - Final package inspection reports 80 entries, 54,266 bytes compressed,
   241,596 bytes unpacked, and CLI mode `0755`.
 - `npm audit --audit-level=high` reports zero vulnerabilities.
+
+## 2026-07-18 - Live Claude and Codex transcript
+
+- Correlated Codex MCP tool-use IDs with their matching tool results so direct
+  prompts and replies retain their order and direction.
+- Added typed `conversation` run events for Claude-to-Codex requests and
+  Codex-to-Claude responses. Unrelated tools such as `ToolSearch` remain in the
+  activity feed.
+- Preserved readable line breaks, redacted common secret forms before display
+  or persistence, and bounded each stored turn.
+- Made the TUI open on the latest live conversation turn, with Up/Down turn
+  browsing and a Tab-switched activity view.
+- Added `conversation` with the `transcript` alias for reading a saved run
+  transcript. Scripted runs print conversation turns live unless quiet or JSON
+  output is selected.
+
+### Verification
+
+- `npm run check` passes: strict typecheck, 44 tests across 12 files, and the
+  production build.
+- Parser tests cover paired prompts and replies, role direction, phase labels,
+  thread metadata, non-Codex tool filtering, and redaction on both sides.
+- Orchestrator, CLI, and Ink tests cover durable transcript persistence, the
+  transcript command, live conversation rendering, turn selection, and the
+  separate activity view.
+- A real PTY run showed the Claude request immediately, advanced to the Codex
+  response when it arrived, and completed normally.
+- The final tarball installed into an empty npm prefix. Its binary completed a
+  fake streamed run and read the saved transcript through the `transcript`
+  alias.
+- Final package inspection reports 80 entries, 58,498 bytes compressed,
+  262,901 bytes unpacked, and CLI mode `0755`.
+- `npm audit --audit-level=high` reports zero vulnerabilities, and
+  `git diff --check` passes.
+
+## 2026-07-18 - Readable terminal wordmark
+
+- Replaced the cramped three-row abbreviation with a five-row block wordmark
+  where every letter in `DUET FORGE` has a distinct silhouette.
+- Retained cyan for `DUET`, magenta for `FORGE`, and the literal product name
+  beneath the mark.
+- Added a three-column word gap so the identity remains readable when color is
+  unavailable.
+- Kept the full wordmark to 62 columns for comfortable use in an 80-column
+  terminal.
+
+### Verification
+
+- The focused Ink rendering suite passes and asserts both word shapes and the
+  monochrome word gap.
+- A real PTY render confirms the complete wordmark fits without wrapping or
+  overlapping the product metadata.
+
+## 2026-07-18 - MCP idle timeout guard
+
+- A live recovery verification exposed a silent `codex-reply` call that waited
+  2,795 seconds before Claude Code aborted it. Claude recovered by opening a
+  fresh, bounded verification session, but the default delay was too long for
+  an interactive development workflow.
+- Spawned Claude processes now default
+  `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` to 600,000 milliseconds while preserving
+  any explicit user value, including `0`.
+- Runs emit the effective timeout policy once and add one-minute waiting events
+  whenever neither Claude stdout nor stderr has streamed new activity.
+- The monitor checks silence every five seconds so output arriving near a
+  minute boundary cannot postpone the first notice until the second minute.
+- Added regressions for timeout environment construction, explicit overrides,
+  the guard event, and state-based recovery prompt instructions.
+- Serialized test-file execution because the integration suite launches real
+  Node, Git, and TSX subprocesses. Explicit subprocess deadlines remain in
+  place, while unrelated test files no longer compete for process startup on a
+  loaded developer machine or CI runner.
+- Live transcripts showed that Claude gave some additional independent review
+  sessions `workspace-write` even though their prompts said read-only. No
+  reviewer edited files, but the orchestration prompt now explicitly requires
+  `read-only` plus the configured approval policy for every extra reviewer or
+  verifier session. A workflow-prompt regression preserves that rule.
+
+## 2026-07-19 - Public repository preparation
+
+- Chose `Zenoc0de/duetforge` as the public GitHub repository.
+- Made `.duetforge/automations.json` private and Git-ignored by default because
+  saved goals can contain user or project context.
+- Added `.duetforge/automations.example.json` for reviewed, sanitized templates
+  that are safe to share.
+- Preserved private automation copying into managed worktrees while retaining
+  the ignore rule there.
+- Sanitized machine-specific paths from the release qualification report and
+  added public repository metadata.
+
+### Verification
+
+- `npm run check` passes: strict typecheck, 47 tests across 13 files, and the
+  production build.
+- The same 47 tests pass under Node.js 20.20.2.
+- Source and installed-package audits report zero vulnerabilities.
+- The actual tarball installs into an empty prefix, initializes all nine files
+  idempotently, keeps saved automation state ignored, and passes `doctor`.
+- Package inspection reports 80 entries, 60,783 bytes compressed, 272,922
+  bytes unpacked, and CLI mode `0755`.

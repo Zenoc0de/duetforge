@@ -13,7 +13,12 @@ import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {afterEach, describe, expect, it} from 'vitest';
 import {initializeProject, loadProjectState} from '../src/core/config.js';
-import {prepareWorkflow, runWorkflow} from '../src/core/orchestrator.js';
+import {
+  buildClaudeEnvironment,
+  DEFAULT_MCP_TOOL_IDLE_TIMEOUT_MS,
+  prepareWorkflow,
+  runWorkflow,
+} from '../src/core/orchestrator.js';
 import {resolveProjectPaths} from '../src/core/paths.js';
 import {createRunRecord} from '../src/core/state.js';
 import type {RunEvent} from '../src/core/types.js';
@@ -33,8 +38,8 @@ async function fakeClaude(
   const target = path.join(root, 'fake-claude');
   const script = `#!/usr/bin/env node
 console.log(JSON.stringify({type:"system",subtype:"init",session_id:"fake-session"}));
-console.log(JSON.stringify({type:"assistant",message:{content:[{type:"tool_use",name:"mcp__codex__codex"}]}}));
-console.log(JSON.stringify({type:"user",message:{content:[{type:"tool_result",content:"{\\"threadId\\":\\"codex-thread\\"}"}]}}));
+console.log(JSON.stringify({type:"assistant",message:{content:[{type:"tool_use",id:"codex-call",name:"mcp__codex__codex",input:{sandbox:"read-only",prompt:"Inspect the tiny notes app."}}]}}));
+console.log(JSON.stringify({type:"user",message:{content:[{type:"tool_result",tool_use_id:"codex-call",content:"{\\"threadId\\":\\"codex-thread\\",\\"content\\":\\"The repository is ready.\\"}"}]}}));
 console.log(JSON.stringify({type:"result",subtype:${JSON.stringify(
     options.failed ? 'error' : 'success',
   )},is_error:${options.failed ? 'true' : 'false'},result:${JSON.stringify(
@@ -119,6 +124,24 @@ process.stdin.on("end", () => {
 }
 
 describe('workflow runner', () => {
+  it('bounds silent MCP calls while preserving an explicit override', () => {
+    expect(
+      buildClaudeEnvironment({PATH: '/usr/bin'}),
+    ).toMatchObject({
+      CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: String(
+        DEFAULT_MCP_TOOL_IDLE_TIMEOUT_MS,
+      ),
+      FORCE_COLOR: '0',
+      NO_COLOR: '1',
+      PATH: '/usr/bin',
+    });
+    expect(
+      buildClaudeEnvironment({
+        CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT: '0',
+      }).CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT,
+    ).toBe('0');
+  });
+
   it('rejects a blank goal during shared workflow preparation', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-goal-'));
     roots.push(root);
@@ -156,6 +179,25 @@ describe('workflow runner', () => {
     expect(events.some((event) => event.message === 'New Codex session')).toBe(
       true,
     );
+    expect(
+      events.some(
+        (event) => event.message === 'MCP idle timeout guard configured',
+      ),
+    ).toBe(true);
+    expect(
+      events.filter((event) => event.kind === 'conversation'),
+    ).toMatchObject([
+      {
+        speaker: 'claude',
+        recipient: 'codex',
+        detail: 'Inspect the tiny notes app.',
+      },
+      {
+        speaker: 'codex',
+        recipient: 'claude',
+        detail: 'The repository is ready.',
+      },
+    ]);
 
     const state = await loadProjectState(root);
     expect(state.currentRunId).toBeUndefined();
@@ -166,6 +208,8 @@ describe('workflow runner', () => {
       'utf8',
     );
     expect(eventLog).toContain('Fake workflow passed.');
+    expect(eventLog).toContain('Inspect the tiny notes app.');
+    expect(eventLog).toContain('The repository is ready.');
   });
 
   it('does not mark an error result as completed when the process exits zero', async () => {
@@ -185,22 +229,26 @@ describe('workflow runner', () => {
     expect(run.summary).toBe('Fake workflow failed.');
   });
 
-  it('closes Claude stdin so print mode cannot wait for piped input', async () => {
-    const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-stdin-'));
-    roots.push(root);
-    await initializeProject(root);
-    const claudePath = await stdinAwareClaude(root);
+  it(
+    'closes Claude stdin so print mode cannot wait for piped input',
+    async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-stdin-'));
+      roots.push(root);
+      await initializeProject(root);
+      const claudePath = await stdinAwareClaude(root);
 
-    const {run} = await runWorkflow({
-      projectRoot: root,
-      workflowId: 'bug-fix',
-      goal: 'Close the child input stream',
-      claudePath,
-    });
+      const {run} = await runWorkflow({
+        projectRoot: root,
+        workflowId: 'bug-fix',
+        goal: 'Close the child input stream',
+        claudePath,
+      });
 
-    expect(run.status).toBe('completed');
-    expect(run.summary).toBe('stdin closed');
-  });
+      expect(run.status).toBe('completed');
+      expect(run.summary).toBe('stdin closed');
+    },
+    20_000,
+  );
 
   it('does not spawn Claude when the signal is already aborted', async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-aborted-'));

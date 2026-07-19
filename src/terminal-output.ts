@@ -25,6 +25,23 @@ export function formatRunEvent(runEvent: RunEvent): string {
     minute: '2-digit',
     second: '2-digit',
   });
+  if (
+    runEvent.kind === 'conversation' &&
+    runEvent.speaker &&
+    runEvent.recipient
+  ) {
+    const direction =
+      `${runEvent.speaker.toUpperCase()} -> ` +
+      runEvent.recipient.toUpperCase();
+    const header = `[${time}] ${direction} | ${runEvent.message}`;
+    const detail = runEvent.detail
+      ? `\n${runEvent.detail
+          .split('\n')
+          .map((line) => `    ${line}`)
+          .join('\n')}`
+      : '';
+    return `${header}${detail}`;
+  }
   const detail = runEvent.detail ? ` - ${runEvent.detail}` : '';
   return `[${time}] ${runEvent.kind.padEnd(7)} ${runEvent.message}${detail}`;
 }

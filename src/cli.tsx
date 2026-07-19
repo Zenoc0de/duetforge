@@ -402,6 +402,51 @@ program
     }
   });
 
+program
+  .command('conversation')
+  .alias('transcript')
+  .description('Show the Claude and Codex conversation for a run')
+  .argument('[run-id]', 'run ID; defaults to the latest run')
+  .option('--json', 'print machine-readable output', false)
+  .action(async (runId: string | undefined, options: {json: boolean}) => {
+    try {
+      const root = projectRoot(program);
+      if (runId) {
+        assertValidRunId(runId);
+      }
+      const selectedRun = runId
+        ? await loadRunRecord(root, runId)
+        : await latestRun(root);
+      if (!selectedRun) {
+        throw new Error('No matching run was found.');
+      }
+      const events = await loadRunEvents(root, selectedRun.id);
+      const conversation = events.filter(
+        (runEvent) => runEvent.kind === 'conversation',
+      );
+      if (options.json) {
+        printJson({run: selectedRun, conversation});
+        return;
+      }
+      process.stdout.write(
+        `Conversation: ${selectedRun.id}\n` +
+          `Workflow: ${selectedRun.workflowId}\n` +
+          `Status: ${selectedRun.status}\n\n`,
+      );
+      if (conversation.length === 0) {
+        process.stdout.write(
+          'No captured Claude and Codex turns were found for this run.\n',
+        );
+        return;
+      }
+      for (const runEvent of conversation) {
+        process.stdout.write(`${formatRunEvent(runEvent)}\n\n`);
+      }
+    } catch (error) {
+      fail(error);
+    }
+  });
+
 const worktreeCommand = program
   .command('worktree')
   .description('Inspect and clean isolated DuetForge worktrees');

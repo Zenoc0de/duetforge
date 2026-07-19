@@ -14,6 +14,10 @@ The primary boundaries are:
 - Git branches and optional worktrees
 - The user's existing provider authentication
 
+Independent Codex reviewer and verifier sessions must use `read-only`.
+`workspace-write` is reserved for the implementation session and its focused
+continuation thread.
+
 ## Credentials
 
 DuetForge never requests or persists provider API keys. `setup` stores only the
@@ -24,8 +28,17 @@ Event logs redact common provider key, bearer token, environment assignment,
 password, secret, and token patterns. Redaction is defense in depth, not a
 guarantee. Agents are also instructed not to print or copy secrets.
 
+Direct conversation prompts and responses pass through the same redaction
+before they reach the TUI, CLI output, or disk. Each stored turn is bounded to
+prevent an unbounded tool result from expanding the run log.
+
 Do not put credentials in goals, committed project files, or acceptance
 criteria.
+
+Saved automation goals live in the Git-ignored
+`.duetforge/automations.json`. They are not encrypted or redacted at rest, so
+do not place credentials in them. Commit only reviewed, sanitized templates
+through `.duetforge/automations.example.json`.
 
 ## Repository Content
 
@@ -51,6 +64,10 @@ does not use `--force`; Git will reject cleanup when changes remain.
 Run summaries and JSON Lines event logs are stored under `.duetforge/runs` and
 ignored by Git. They may still contain proprietary source descriptions,
 filenames, or model output. Protect the local filesystem accordingly.
+
+`duetforge conversation` is a filtered view of those local event logs. Existing
+runs created before transcript capture was introduced may have activity events
+without reconstructable direct prompts.
 
 ## External Actions
 

@@ -1,4 +1,5 @@
 runs/
 state.json
 run.lock
+automations.json
 *.tmp

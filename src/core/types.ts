@@ -77,15 +77,22 @@ export type RunEventKind =
   | 'phase'
   | 'agent'
   | 'tool'
+  | 'conversation'
   | 'result'
   | 'warning'
   | 'error';
+
+export type AgentId = 'claude' | 'codex';
 
 export interface RunEvent {
   timestamp: string;
   kind: RunEventKind;
   message: string;
   detail?: string;
+  speaker?: AgentId;
+  recipient?: AgentId;
+  exchangeId?: string;
+  threadId?: string;
 }
 
 export interface RunRecord {

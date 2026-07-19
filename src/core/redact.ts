@@ -26,3 +26,14 @@ export function compactText(value: string, maximum = 600): string {
     ? compact
     : `${compact.slice(0, maximum - 3)}...`;
 }
+
+export function transcriptText(value: string, maximum = 12_000): string {
+  const normalized = redactSecrets(value)
+    .replace(/\r\n?/g, '\n')
+    .replace(/[^\S\n]+$/gm, '')
+    .replace(/\n{4,}/g, '\n\n\n')
+    .trim();
+  return normalized.length <= maximum
+    ? normalized
+    : `${normalized.slice(0, maximum - 20)}\n\n[turn truncated]`;
+}

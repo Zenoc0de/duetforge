@@ -59,12 +59,24 @@ commands support `--json`, and `automation run` supports `--json` and `--quiet`.
 
 ## Storage
 
-Automations live in `.duetforge/automations.json`. The file is intended to be
-committed so a team can share repeatable project workflows. Runtime history
-continues to live in the ignored `.duetforge/runs/` directory.
+Saved automations live in `.duetforge/automations.json`. The file is ignored by
+Git because workflow goals can contain private project context.
 
-Older initialized projects do not require migration. DuetForge treats a missing
-automation file as an empty collection and creates it on the first save.
+`duetforge init` also creates a tracked
+`.duetforge/automations.example.json`. Teams can place reviewed, sanitized
+templates there and copy selected entries into their local automation file.
+DuetForge never loads the example file automatically.
+
+Projects initialized before this privacy default may still track
+`.duetforge/automations.json`. After reviewing its contents, stop tracking it
+while retaining the local file:
+
+```bash
+git rm --cached .duetforge/automations.json
+```
+
+DuetForge treats a missing local automation file as an empty collection and
+creates it on the first save.
 
 Automation IDs are stable lowercase slugs generated from names. Adding a name
 whose ID already exists fails unless `--replace` is explicit.

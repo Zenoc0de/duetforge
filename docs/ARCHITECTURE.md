@@ -9,7 +9,7 @@ Developer
 DuetForge CLI / Ink TUI
    |
    +-- project config, saved automations, durable Markdown, run state
-   +-- redacted logs
+   +-- redacted activity logs and collaboration transcript
    |
    v
 Claude Code process
@@ -32,6 +32,11 @@ Provider authentication and model selection remain with those tools.
 Owns local state, executable discovery, setup diagnostics, event parsing,
 secret redaction, run locking, Git isolation, and process execution. Core
 modules do not depend on React or Ink.
+
+The Claude stream parser correlates each Codex MCP tool call with its tool
+result. It emits explicit Claude-to-Codex and Codex-to-Claude conversation
+events while keeping unrelated tools such as `ToolSearch` in the activity
+feed.
 
 ### `src/workflows`
 
@@ -58,6 +63,12 @@ testing, correction, and review inside one Claude invocation.
 When a run is interrupted, `duetforge resume` creates fresh agent sessions.
 Continuity comes from Git and `.duetforge` files, not an expired thread ID.
 
+Spawned Claude processes receive a 10-minute global MCP tool idle timeout when
+the user has not configured one. During streamed silence, DuetForge records a
+one-minute activity heartbeat so the CLI and TUI distinguish a long agent call
+from a frozen interface. Users can override the guard through
+`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`; Claude per-server timeouts take precedence.
+
 ## State Model
 
 Each run has:
@@ -67,8 +78,14 @@ Each run has:
 - A status entry in `.duetforge/state.json`
 - Durable human-readable decisions in the tracked Markdown files
 
-Reusable launches are stored in tracked `.duetforge/automations.json`. They
-resolve into the same workflow runner as direct CLI and TUI launches.
+Conversation turns are typed events in the same protected JSON Lines log. This
+keeps ordering exact and lets the TUI, live CLI output, `logs`, and
+`conversation` commands use one source of truth.
+
+Reusable launches are stored in the ignored
+`.duetforge/automations.json`. Sanitized shareable templates may be committed
+as `.duetforge/automations.example.json`. Saved launches resolve into the same
+workflow runner as direct CLI and TUI launches.
 
 Only one run may hold `.duetforge/run.lock`. Dead-process locks are cleared on
 the next run.
@@ -79,6 +96,7 @@ the next run.
 `~/.duetforge/worktrees`. The worktree starts from committed `HEAD`, so
 uncommitted changes in the source checkout are deliberately excluded.
 
-DuetForge copies its durable project state into the isolated checkout. The
-worktree remains after the run so a human can inspect, test, commit, merge, or
-discard it. Cleanup never uses Git's force option.
+DuetForge copies its durable project state, including private local
+automations, into the isolated checkout. Ignore rules keep that automation
+state untracked. The worktree remains after the run so a human can inspect,
+test, commit, merge, or discard it. Cleanup never uses Git's force option.

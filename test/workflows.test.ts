@@ -36,9 +36,41 @@ describe('workflow catalog', () => {
       expect(prompt).toContain('mcp__codex__codex-reply');
       expect(prompt).toContain('sandbox "read-only"');
       expect(prompt).toContain('sandbox "workspace-write"');
+      expect(prompt).toMatch(
+        /Never give a reviewer workspace-write\s+access/,
+      );
       expect(prompt).toContain('Fix duplicate invoices');
       expect(prompt).toContain('Do not overwrite unrelated uncommitted work');
       expect(prompt).toContain('Do not publish, deploy, push');
+    } finally {
+      await rm(root, {recursive: true, force: true});
+    }
+  });
+
+  it('builds state-based recovery instructions for a fresh MCP process', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'duetforge-recovery-prompt-'));
+    try {
+      await initializeProject(root);
+      const config = await loadProjectConfig(root);
+      const workflow = getWorkflow('bug-fix');
+      const run = createRunRecord(root, workflow.id, 'Recover the failed fix');
+      const previous = createRunRecord(
+        root,
+        workflow.id,
+        'Recover the failed fix',
+      );
+      previous.status = 'failed';
+      const prompt = buildOrchestrationPrompt({
+        workflow,
+        config,
+        run,
+        recoveryFrom: previous,
+      });
+
+      expect(prompt).toContain(`recovering run ${previous.id}`);
+      expect(prompt).toContain('status "failed"');
+      expect(prompt).toContain('Do not use its old Codex thread ID');
+      expect(prompt).toContain('durable files in .duetforge');
     } finally {
       await rm(root, {recursive: true, force: true});
     }

@@ -26,6 +26,8 @@ async function runCli(
     {
       cwd: path.resolve('.'),
       reject: false,
+      timeout: 45_000,
+      forceKillAfterDelay: 2_000,
       env: {
         ...process.env,
         ...(extraPath
@@ -52,6 +54,33 @@ console.log(JSON.stringify({
   type: "system",
   subtype: "init",
   session_id: "automation-test"
+}));
+console.log(JSON.stringify({
+  type: "assistant",
+  message: {
+    content: [{
+      type: "tool_use",
+      id: "automation-codex-call",
+      name: "mcp__codex__codex",
+      input: {
+        sandbox: "workspace-write",
+        prompt: "Run the saved automation."
+      }
+    }]
+  }
+}));
+console.log(JSON.stringify({
+  type: "user",
+  message: {
+    content: [{
+      type: "tool_result",
+      tool_use_id: "automation-codex-call",
+      content: JSON.stringify({
+        threadId: "automation-thread",
+        content: "The saved automation passed."
+      })
+    }]
+  }
 }));
 console.log(JSON.stringify({
   type: "result",
@@ -100,11 +129,35 @@ describe('automation CLI', () => {
       fakeBin,
     );
     expect(executed.exitCode).toBe(0);
-    expect(JSON.parse(executed.stdout) as RunRecord).toMatchObject({
+    const executedRun = JSON.parse(executed.stdout) as RunRecord;
+    expect(executedRun).toMatchObject({
       workflowId: 'bug-fix',
       goal: 'Verify the reusable workflow',
       status: 'completed',
     });
+
+    const transcript = await runCli(root, [
+      'conversation',
+      executedRun.id,
+      '--json',
+    ]);
+    expect(transcript.exitCode).toBe(0);
+    expect(
+      (
+        JSON.parse(transcript.stdout) as {
+          conversation: Array<{speaker?: string; detail?: string}>;
+        }
+      ).conversation,
+    ).toMatchObject([
+      {
+        speaker: 'claude',
+        detail: 'Run the saved automation.',
+      },
+      {
+        speaker: 'codex',
+        detail: 'The saved automation passed.',
+      },
+    ]);
 
     const removed = await runCli(root, [
       'automation',
@@ -119,5 +172,5 @@ describe('automation CLI', () => {
     expect(
       JSON.parse((await runCli(root, ['automation', 'list', '--json'])).stdout),
     ).toEqual([]);
-  });
+  }, 180_000);
 });

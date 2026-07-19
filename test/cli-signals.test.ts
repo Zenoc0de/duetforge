@@ -25,7 +25,7 @@ afterEach(async () => {
 });
 
 async function waitForFile(target: string): Promise<void> {
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
     try {
       await access(target);
@@ -100,7 +100,7 @@ describe('CLI signal handling', () => {
             PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
           },
           reject: false,
-          timeout: 10_000,
+          timeout: 30_000,
           forceKillAfterDelay: 2_000,
         },
       );
@@ -115,5 +115,6 @@ describe('CLI signal handling', () => {
       await expect(access(resolveProjectPaths(root).lock)).rejects.toThrow();
       expect((await latestRun(root))?.status).toBe('cancelled');
     },
+    45_000,
   );
 });

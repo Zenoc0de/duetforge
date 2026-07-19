@@ -16,12 +16,17 @@ import {
 } from './state.js';
 import {getWorkflow} from '../workflows/catalog.js';
 import {buildOrchestrationPrompt} from '../workflows/prompt.js';
-import {parseClaudeStreamLine} from './claude-stream.js';
+import {ClaudeStreamParser} from './claude-stream.js';
 import type {
   RunEvent,
   RunRecord,
   WorkflowId,
 } from './types.js';
+
+export const DEFAULT_MCP_TOOL_IDLE_TIMEOUT_MS = 600_000;
+const MCP_IDLE_TIMEOUT_ENV = 'CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT';
+const SILENCE_CHECK_INTERVAL_MS = 5_000;
+const SILENCE_NOTICE_INTERVAL_MS = 60_000;
 
 export interface RunWorkflowOptions {
   projectRoot: string;
@@ -42,6 +47,35 @@ export interface PreparedWorkflow {
 export interface RunWorkflowResult {
   run: RunRecord;
   prompt: string;
+}
+
+export function buildClaudeEnvironment(
+  environment: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  return {
+    ...environment,
+    [MCP_IDLE_TIMEOUT_ENV]:
+      environment[MCP_IDLE_TIMEOUT_ENV] ??
+      String(DEFAULT_MCP_TOOL_IDLE_TIMEOUT_MS),
+    NO_COLOR: '1',
+    FORCE_COLOR: '0',
+  };
+}
+
+function idleTimeoutDetail(environment: NodeJS.ProcessEnv): string {
+  const configured = environment[MCP_IDLE_TIMEOUT_ENV];
+  const timeout = Number(configured);
+  if (timeout === 0) {
+    return `The global MCP idle timeout is disabled by ${MCP_IDLE_TIMEOUT_ENV}=0.`;
+  }
+  if (Number.isFinite(timeout) && timeout > 0) {
+    const minutes = timeout / 60_000;
+    return (
+      `Claude Code's global MCP idle timeout is ${minutes.toLocaleString()} ` +
+      `minute${minutes === 1 ? '' : 's'}. A per-server timeout can override it.`
+    );
+  }
+  return `Claude Code is using the user-provided ${MCP_IDLE_TIMEOUT_ENV} value.`;
 }
 
 export async function prepareWorkflow(
@@ -158,6 +192,7 @@ export async function runWorkflow(
   let aborted = options.signal?.aborted ?? false;
   let terminateSubprocess: (() => void) | undefined;
   let subprocessSettlement: Promise<void> | undefined;
+  let silenceTimer: NodeJS.Timeout | undefined;
   const abort = (): void => {
     aborted = true;
     terminateSubprocess?.();
@@ -249,6 +284,8 @@ export async function runWorkflow(
 
       const claude = await resolveClaude(options.claudePath);
       throwIfAborted();
+      const claudeEnvironment = buildClaudeEnvironment();
+      const timeoutDetail = idleTimeoutDetail(claudeEnvironment);
       const subprocess = execa(
         claude,
         [
@@ -271,11 +308,7 @@ export async function runWorkflow(
           stdout: 'pipe',
           stderr: 'pipe',
           forceKillAfterDelay: 5_000,
-          env: {
-            ...process.env,
-            NO_COLOR: '1',
-            FORCE_COLOR: '0',
-          },
+          env: claudeEnvironment,
         },
       );
       terminateSubprocess = () => {
@@ -293,17 +326,50 @@ export async function runWorkflow(
         terminateSubprocess();
       }
 
+      let lastOutputAt = Date.now();
+      let lastNoticeMinute = 0;
+      const noteOutput = (): void => {
+        lastOutputAt = Date.now();
+        lastNoticeMinute = 0;
+      };
+      await emit({
+        timestamp: new Date().toISOString(),
+        kind: 'run',
+        message: 'MCP idle timeout guard configured',
+        detail: timeoutDetail,
+      });
+      silenceTimer = setInterval(() => {
+        const silentMinutes = Math.floor(
+          (Date.now() - lastOutputAt) / SILENCE_NOTICE_INTERVAL_MS,
+        );
+        if (silentMinutes < 1 || silentMinutes === lastNoticeMinute) {
+          return;
+        }
+        lastNoticeMinute = silentMinutes;
+        void emit({
+          timestamp: new Date().toISOString(),
+          kind: 'warning',
+          message: 'Waiting for agent output',
+          detail:
+            `No streamed Claude or Codex activity for ${silentMinutes} ` +
+            `minute${silentMinutes === 1 ? '' : 's'}. ${timeoutDetail}`,
+        }).catch(() => undefined);
+      }, SILENCE_CHECK_INTERVAL_MS);
+      silenceTimer.unref();
+
       const consumeStdout = async (): Promise<void> => {
         if (!subprocess.stdout) {
           return;
         }
 
+        const parser = new ClaudeStreamParser();
         const lines = createInterface({
           input: subprocess.stdout,
           crlfDelay: Number.POSITIVE_INFINITY,
         });
         for await (const line of lines) {
-          const parsed = parseClaudeStreamLine(line);
+          noteOutput();
+          const parsed = parser.parseLine(line);
           if (parsed.sessionId) {
             run.claudeSessionId = parsed.sessionId;
           }
@@ -330,6 +396,7 @@ export async function runWorkflow(
           crlfDelay: Number.POSITIVE_INFINITY,
         });
         for await (const line of lines) {
+          noteOutput();
           const detail = compactText(redactSecrets(line));
           if (detail) {
             await emit({
@@ -342,26 +409,31 @@ export async function runWorkflow(
         }
       };
 
-      const [, , result] = await Promise.all([
-        consumeStdout(),
-        consumeStderr(),
-        subprocess,
-      ]);
+      try {
+        const [, , result] = await Promise.all([
+          consumeStdout(),
+          consumeStderr(),
+          subprocess,
+        ]);
 
-      if (aborted) {
-        run.status = 'cancelled';
-        run.error = 'Run cancelled by the user.';
-      } else if (
-        result.exitCode !== 0 ||
-        !sawFinalResult ||
-        finalResultFailed
-      ) {
-        run.status = 'failed';
-        run.error =
-          compactText(result.stderr || result.stdout || '') ||
-          `Claude exited with code ${result.exitCode ?? 'unknown'}.`;
-      } else {
-        run.status = 'completed';
+        if (aborted) {
+          run.status = 'cancelled';
+          run.error = 'Run cancelled by the user.';
+        } else if (
+          result.exitCode !== 0 ||
+          !sawFinalResult ||
+          finalResultFailed
+        ) {
+          run.status = 'failed';
+          run.error =
+            compactText(result.stderr || result.stdout || '') ||
+            `Claude exited with code ${result.exitCode ?? 'unknown'}.`;
+        } else {
+          run.status = 'completed';
+        }
+      } finally {
+        clearInterval(silenceTimer);
+        silenceTimer = undefined;
       }
     } catch (error) {
       terminateSubprocess?.();
@@ -394,6 +466,7 @@ export async function runWorkflow(
 
     return {run, prompt};
   } finally {
+    clearInterval(silenceTimer);
     options.signal?.removeEventListener('abort', abort);
   }
 }

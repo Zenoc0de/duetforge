@@ -106,6 +106,7 @@ async function copyDuetForgeState(
   const names = [
     'config.json',
     'automations.json',
+    'automations.example.json',
     'PROJECT_BRIEF.md',
     'TASKS.md',
     'ACCEPTANCE_CRITERIA.md',
